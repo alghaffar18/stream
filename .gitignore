@@ -1,0 +1,29 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Data runtime (database, video, log, thumbnail, secret)
+data/
+
+# Streambos Panel: data panel & data per-instance
+panel_data/
+instances/
+
+# Env
+.env
+
+# Kredensial service account (JANGAN commit; tetap ikut saat export.sh)
+credentials/
+
+# Paket hasil export
+*.zip
+
+# Node / PM2
+node_modules/
+.pm2/
+
+# OS
+.DS_Store

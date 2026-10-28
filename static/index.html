@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Streambos — Live Streaming YouTube 24/7</title>
+  <meta name="description" content="Re-stream video MP4 ke YouTube 24/7 tanpa re-encode." />
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'] },
+          colors: {
+            brand: {
+              50: '#eef2ff', 100: '#e0e7ff', 200: '#c7d2fe', 300: '#a5b4fc',
+              400: '#818cf8', 500: '#6366f1', 600: '#4f46e5', 700: '#4338ca',
+              800: '#3730a3', 900: '#312e81',
+            },
+          },
+          keyframes: {
+            'fade-in': { '0%': { opacity: 0, transform: 'translateY(6px)' }, '100%': { opacity: 1, transform: 'translateY(0)' } },
+            'pop': { '0%': { opacity: 0, transform: 'scale(.96)' }, '100%': { opacity: 1, transform: 'scale(1)' } },
+          },
+          animation: { 'fade-in': 'fade-in .25s ease-out', 'pop': 'pop .18s ease-out' },
+        },
+      },
+    };
+  </script>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body class="min-h-screen bg-slate-950 text-slate-100 font-sans antialiased selection:bg-brand-500/30">
+  <div id="bg-orbs" aria-hidden="true"></div>
+
+  <!-- ============ AUTH VIEW ============ -->
+  <section id="auth-view" class="relative z-10 min-h-screen flex items-center justify-center px-4 hidden">
+    <div class="w-full max-w-md animate-pop">
+      <div class="flex flex-col items-center mb-6">
+        <div class="brand-logo h-14 w-14 rounded-2xl grid place-items-center shadow-lg shadow-brand-500/30">
+          <i data-lucide="radio-tower" class="w-7 h-7 text-white"></i>
+        </div>
+        <h1 class="mt-4 text-2xl font-extrabold tracking-tight">Streambos</h1>
+        <p class="text-slate-400 text-sm">Live Streaming YouTube 24/7 — tanpa re-encode</p>
+      </div>
+
+      <div class="glass rounded-2xl p-6 shadow-2xl">
+        <div class="flex items-center gap-2 mb-5">
+          <h2 id="auth-title" class="text-lg font-semibold">Masuk</h2>
+          <span id="auth-badge" class="text-[11px] px-2 py-0.5 rounded-full bg-brand-500/20 text-brand-300"></span>
+        </div>
+        <form id="auth-form" class="space-y-4" autocomplete="off">
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Username</label>
+            <div class="relative">
+              <i data-lucide="user" class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"></i>
+              <input id="auth-username" type="text" required minlength="3"
+                class="input pl-9" placeholder="masukkan username" />
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Password</label>
+            <div class="relative">
+              <i data-lucide="lock" class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"></i>
+              <input id="auth-password" type="password" required minlength="4"
+                class="input pl-9 pr-10" placeholder="••••••••" />
+              <button type="button" id="auth-toggle-pass" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300">
+                <i data-lucide="eye" class="w-4 h-4"></i>
+              </button>
+            </div>
+          </div>
+          <p id="auth-error" class="text-sm text-rose-400 hidden"></p>
+          <button type="submit" id="auth-submit" class="btn-primary w-full justify-center">
+            <span class="btn-label">Masuk</span>
+          </button>
+        </form>
+        <p id="auth-hint" class="mt-4 text-xs text-center text-slate-500"></p>
+      </div>
+      <p class="mt-6 text-center text-xs text-slate-600">FastAPI • FFmpeg • APScheduler • SQLAlchemy</p>
+    </div>
+  </section>
+
+  <!-- ============ APP VIEW ============ -->
+  <div id="app-view" class="relative z-10 hidden">
+    <!-- Navbar -->
+    <header class="sticky top-0 z-30 backdrop-blur-xl bg-slate-950/70 border-b border-white/5">
+      <div class="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3 shrink-0">
+          <div class="brand-logo h-9 w-9 rounded-xl grid place-items-center">
+            <i data-lucide="radio-tower" class="w-5 h-5 text-white"></i>
+          </div>
+          <div>
+            <p class="font-bold leading-tight">Streambos</p>
+            <p class="text-[11px] text-slate-500 leading-tight">YouTube 24/7 Restreamer</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="flex items-center gap-2 sm:gap-3 overflow-x-auto scrollbar-none min-w-0 py-1">
+            <span id="net-pill" class="shrink-0 inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-slate-300" title="Bandwidth upload server (Mbps)">
+              <i data-lucide="arrow-up" class="w-3.5 h-3.5 text-emerald-400"></i>
+              <span><span id="net-up" class="font-semibold tabular-nums">0.0</span> <span class="text-slate-500">Mbps</span></span>
+            </span>
+            <span id="cpu-pill" class="shrink-0 inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-slate-300" title="Penggunaan CPU server">
+              <i data-lucide="cpu" class="w-3.5 h-3.5 text-sky-400"></i>
+              <span><span id="cpu-val" class="font-semibold tabular-nums">0.0</span><span class="text-slate-500">%</span></span>
+            </span>
+            <span id="mem-pill" class="shrink-0 inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-slate-300" title="Penggunaan RAM server">
+              <i data-lucide="memory-stick" class="w-3.5 h-3.5 text-amber-400"></i>
+              <span><span id="mem-val" class="font-semibold tabular-nums">0.0</span><span class="text-slate-500">%</span></span>
+            </span>
+            <span id="disk-pill" class="shrink-0 inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-slate-300" title="Penggunaan storage server">
+              <i data-lucide="hard-drive" class="w-3.5 h-3.5 text-violet-400"></i>
+              <span><span id="disk-used" class="font-semibold tabular-nums">0 B</span> <span class="text-slate-500">/ <span id="disk-total">0 B</span></span></span>
+            </span>
+            <span id="quota-pill" class="shrink-0 inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-slate-300" title="Kuota YouTube API terpakai hari ini (reset 00:00 Pacific Time)">
+              <i data-lucide="gauge" class="w-3.5 h-3.5 text-fuchsia-400"></i>
+              <span><span id="quota-val" class="font-semibold tabular-nums">0</span> <span class="text-slate-500">/ <span id="quota-total">10.000</span></span></span>
+            </span>
+            <button id="btn-youtube" class="shrink-0 inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-slate-300 hover:border-rose-500/40 transition-colors" title="Koneksi akun YouTube">
+              <i data-lucide="youtube" class="w-3.5 h-3.5 text-rose-500"></i>
+              <span id="yt-label" class="font-semibold">YouTube</span>
+            </button>
+          </div>
+          <div class="flex items-center gap-2 pl-3 border-l border-white/10 shrink-0">
+            <div class="h-8 w-8 rounded-full bg-brand-500/20 grid place-items-center text-brand-300">
+              <i data-lucide="user" class="w-4 h-4"></i>
+            </div>
+            <span id="nav-username" class="text-sm font-medium hidden sm:block"></span>
+            <button id="btn-logout" class="ml-1 text-slate-400 hover:text-rose-400 transition-colors" title="Keluar">
+              <i data-lucide="log-out" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="max-w-7xl mx-auto px-4 py-6 space-y-6">
+      <!-- Stats -->
+      <section id="stats" class="grid grid-cols-2 lg:grid-cols-4 gap-3"></section>
+
+      <!-- Tabs -->
+      <div class="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-white/5 border border-white/5 w-fit">
+        <button type="button" class="tab-btn px-4 py-1.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-2" data-tab="stream">
+          <i data-lucide="signal" class="w-4 h-4"></i> Stream
+        </button>
+        <button type="button" class="tab-btn px-4 py-1.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-2" data-tab="playlist">
+          <i data-lucide="list-music" class="w-4 h-4"></i> Playlist
+        </button>
+        <button type="button" class="tab-btn px-4 py-1.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-2" data-tab="media">
+          <i data-lucide="film" class="w-4 h-4"></i> Media
+        </button>
+      </div>
+
+      <!-- Tab: Streams -->
+      <section id="tab-stream" class="tab-panel">
+        <div class="flex items-center justify-between mb-4 gap-3 flex-wrap">
+          <div class="flex items-center gap-2">
+            <i data-lucide="signal" class="w-5 h-5 text-brand-400"></i>
+            <h2 class="text-lg font-bold">Stream</h2>
+            <span id="stream-count" class="text-xs text-slate-500"></span>
+          </div>
+          <div class="flex items-center gap-2">
+            <div class="relative">
+              <i data-lucide="search" class="w-4 h-4 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+              <input id="search-streams" type="text" placeholder="Cari stream…" class="input pl-8 pr-8 py-1.5 text-sm w-40 sm:w-56" />
+              <button type="button" class="search-clear absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-200 hidden" data-clear="search-streams" title="Hapus pencarian"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>
+            </div>
+            <button id="btn-new-stream" class="btn-primary">
+              <i data-lucide="plus" class="w-4 h-4"></i><span class="hidden sm:inline">Buat Stream Baru</span><span class="sm:hidden">Baru</span>
+            </button>
+          </div>
+        </div>
+        <div id="streams-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"></div>
+        <div id="streams-empty" class="hidden empty-state">
+          <i data-lucide="radio" class="w-10 h-10 text-slate-600"></i>
+          <p class="font-medium text-slate-300">Belum ada stream</p>
+          <p class="text-sm text-slate-500">Buat stream baru dengan memilih video & memasukkan stream key YouTube.</p>
+        </div>
+      </section>
+
+      <!-- Tab: Playlists -->
+      <section id="tab-playlist" class="tab-panel hidden">
+        <div class="flex items-center justify-between mb-4 gap-3 flex-wrap">
+          <div class="flex items-center gap-2">
+            <i data-lucide="list-music" class="w-5 h-5 text-brand-400"></i>
+            <h2 class="text-lg font-bold">Playlist</h2>
+            <span id="playlist-count" class="text-xs text-slate-500"></span>
+          </div>
+          <div class="flex items-center gap-2">
+            <div class="relative">
+              <i data-lucide="search" class="w-4 h-4 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+              <input id="search-playlists" type="text" placeholder="Cari playlist…" class="input pl-8 pr-8 py-1.5 text-sm w-40 sm:w-56" />
+              <button type="button" class="search-clear absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-200 hidden" data-clear="search-playlists" title="Hapus pencarian"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>
+            </div>
+            <button id="btn-new-playlist" class="btn-primary">
+              <i data-lucide="plus" class="w-4 h-4"></i><span class="hidden sm:inline">Buat Playlist</span><span class="sm:hidden">Baru</span>
+            </button>
+          </div>
+        </div>
+        <div id="playlists-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"></div>
+        <div id="playlists-empty" class="hidden empty-state">
+          <i data-lucide="list-music" class="w-10 h-10 text-slate-600"></i>
+          <p class="font-medium text-slate-300">Belum ada playlist</p>
+          <p class="text-sm text-slate-500">Gabungkan beberapa video (visual) + MP3 (musik) menjadi satu sumber siaran.</p>
+        </div>
+      </section>
+
+      <!-- Tab: Media (Video & Musik) -->
+      <section id="tab-media" class="tab-panel hidden">
+        <div class="flex items-center justify-between mb-4 gap-3 flex-wrap">
+          <div class="flex items-center gap-2">
+            <i data-lucide="film" class="w-5 h-5 text-brand-400"></i>
+            <h2 class="text-lg font-bold">Media</h2>
+          </div>
+          <div class="flex items-center gap-2">
+            <div class="relative">
+              <i data-lucide="search" class="w-4 h-4 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+              <input id="search-videos" type="text" placeholder="Cari media…" class="input pl-8 pr-8 py-1.5 text-sm w-40 sm:w-56" />
+              <button type="button" class="search-clear absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-200 hidden" data-clear="search-videos" title="Hapus pencarian"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>
+            </div>
+            <button id="btn-gdrive" class="btn-ghost">
+              <i data-lucide="hard-drive-download" class="w-4 h-4"></i><span class="hidden sm:inline">Google Drive</span>
+            </button>
+            <button id="btn-upload" class="btn-primary">
+              <i data-lucide="upload" class="w-4 h-4"></i><span class="hidden sm:inline">Upload Media</span><span class="sm:hidden">Upload</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Media sub-tabs -->
+        <div class="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-white/5 border border-white/5 w-fit mb-4">
+          <button type="button" class="media-tab-btn px-4 py-1.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-2" data-media-tab="video">
+            <i data-lucide="film" class="w-4 h-4"></i> Video <span id="video-count" class="ml-1 text-[11px] opacity-70"></span>
+          </button>
+          <button type="button" class="media-tab-btn px-4 py-1.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-2" data-media-tab="audio">
+            <i data-lucide="music" class="w-4 h-4"></i> Musik <span id="audio-count" class="ml-1 text-[11px] opacity-70"></span>
+          </button>
+        </div>
+
+        <!-- Video panel -->
+        <section id="media-panel-video" class="media-panel">
+          <div id="videos-grid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4"></div>
+          <div id="videos-empty" class="hidden empty-state">
+            <i data-lucide="film" class="w-10 h-10 text-slate-600"></i>
+            <p class="font-medium text-slate-300">Belum ada video</p>
+            <p class="text-sm text-slate-500">Upload video (MP4) atau ambil dari Google Drive untuk mulai streaming.</p>
+          </div>
+        </section>
+
+        <!-- Audio panel -->
+        <section id="media-panel-audio" class="media-panel hidden">
+          <div id="audios-grid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4"></div>
+          <div id="audios-empty" class="hidden empty-state">
+            <i data-lucide="music" class="w-10 h-10 text-slate-600"></i>
+            <p class="font-medium text-slate-300">Belum ada musik</p>
+            <p class="text-sm text-slate-500">Upload musik (MP3) atau ambil dari Google Drive untuk dimasukkan ke playlist.</p>
+          </div>
+        </section>
+      </section>
+
+    </main>
+    <footer class="max-w-7xl mx-auto px-4 py-8 text-center text-xs text-slate-600">
+      Streambos - 2026
+    </footer>
+  </div>
+
+  <!-- Modal & Toast roots -->
+  <div id="modal-root" class="hidden fixed inset-0 z-50"></div>
+  <div id="toast-root" class="fixed top-4 right-4 z-[60] space-y-2 w-[min(92vw,360px)]"></div>
+
+  <input id="file-input" type="file" multiple accept="video/mp4,video/x-matroska,video/quicktime,audio/mpeg,audio/mp4,audio/aac,audio/wav,audio/ogg,audio/flac,.mp4,.mkv,.mov,.flv,.ts,.m4v,.mp3,.aac,.m4a,.wav,.ogg,.flac" class="hidden" />
+
+  <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

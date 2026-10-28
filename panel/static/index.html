@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Streambos Panel</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="min-h-screen bg-slate-950 text-slate-100 antialiased">
+  <div class="max-w-5xl mx-auto px-4 py-8">
+
+    <!-- Header -->
+    <header class="flex items-center justify-between mb-8">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-rose-500 to-orange-500 flex items-center justify-center">
+          <i data-lucide="radio-tower" class="w-5 h-5 text-white"></i>
+        </div>
+        <div>
+          <h1 class="font-bold text-lg leading-tight">Streambos Panel</h1>
+          <p class="text-[11px] text-slate-500">Kelola instance per subdomain</p>
+        </div>
+      </div>
+      <button id="btn-logout" class="hidden text-xs px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 hover:border-rose-500/40 transition-colors">Keluar</button>
+    </header>
+
+    <!-- ===== View: Setup admin (pertama kali) ===== -->
+    <section id="view-setup" class="hidden max-w-sm mx-auto mt-16">
+      <div class="rounded-2xl border border-white/10 bg-white/5 p-6 backdrop-blur">
+        <h2 class="font-semibold mb-1">Buat Akun Admin</h2>
+        <p class="text-xs text-slate-400 mb-5">Hanya bisa dibuat sekali — untuk masuk panel.</p>
+        <form id="form-setup" class="space-y-3">
+          <input name="username" required minlength="3" placeholder="Username" class="w-full rounded-lg bg-slate-900 border border-white/10 px-3 py-2 text-sm outline-none focus:border-rose-500/60" />
+          <input name="password" type="password" required minlength="6" placeholder="Password (min. 6)" class="w-full rounded-lg bg-slate-900 border border-white/10 px-3 py-2 text-sm outline-none focus:border-rose-500/60" />
+          <button class="w-full rounded-lg bg-rose-600 hover:bg-rose-500 py-2 text-sm font-semibold transition-colors">Buat & Masuk</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- ===== View: Login ===== -->
+    <section id="view-login" class="hidden max-w-sm mx-auto mt-16">
+      <div class="rounded-2xl border border-white/10 bg-white/5 p-6 backdrop-blur">
+        <h2 class="font-semibold mb-5">Masuk Panel</h2>
+        <form id="form-login" class="space-y-3">
+          <input name="username" required placeholder="Username" class="w-full rounded-lg bg-slate-900 border border-white/10 px-3 py-2 text-sm outline-none focus:border-rose-500/60" />
+          <input name="password" type="password" required placeholder="Password" class="w-full rounded-lg bg-slate-900 border border-white/10 px-3 py-2 text-sm outline-none focus:border-rose-500/60" />
+          <button class="w-full rounded-lg bg-rose-600 hover:bg-rose-500 py-2 text-sm font-semibold transition-colors">Masuk</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- ===== View: Dashboard ===== -->
+    <section id="view-dash" class="hidden space-y-6">
+
+      <!-- Peringatan lingkungan -->
+      <div id="env-warnings" class="hidden rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200"></div>
+
+      <!-- Domain panel -->
+      <div class="rounded-2xl border border-white/10 bg-white/5 p-5">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-sm font-semibold flex items-center gap-2"><i data-lucide="globe" class="w-4 h-4 text-sky-400"></i> Domain Panel</h3>
+            <p class="text-[11px] text-slate-500 mt-0.5">Akses panel via HTTPS — <b>beda dari domain instance</b> (mis. panel.example.com). Kosongkan = pakai IP:port. IP server: <span id="server-ip" class="font-mono text-slate-300">…</span></p>
+          </div>
+          <form id="form-panel-domain" class="flex gap-2">
+            <input name="panel_domain" id="panel-domain" placeholder="panel.example.com" class="w-56 rounded-lg bg-slate-900 border border-white/10 px-3 py-1.5 text-xs outline-none focus:border-sky-500/60" />
+            <button class="rounded-lg bg-sky-600 hover:bg-sky-500 px-3 py-1.5 text-xs font-semibold transition-colors">Simpan</button>
+          </form>
+        </div>
+      </div>
+
+      <!-- Tambah instance -->
+      <div class="rounded-2xl border border-white/10 bg-white/5 p-5">
+        <h3 class="text-sm font-semibold flex items-center gap-2 mb-1"><i data-lucide="plus-circle" class="w-4 h-4 text-emerald-400"></i> Instance Baru</h3>
+        <p class="text-[11px] text-slate-500 mb-4">Buat A-record subdomain ke IP server dulu. SSL &amp; proses dibuat otomatis.</p>
+        <form id="form-create" class="flex flex-wrap gap-2">
+          <input name="name" required placeholder="nama (mis. tv2)" pattern="[a-z0-9][a-z0-9-]{1,29}" class="w-44 rounded-lg bg-slate-900 border border-white/10 px-3 py-2 text-sm outline-none focus:border-emerald-500/60" />
+          <input name="domain" required placeholder="tv2.example.com" class="flex-1 min-w-[220px] rounded-lg bg-slate-900 border border-white/10 px-3 py-2 text-sm outline-none focus:border-emerald-500/60" />
+          <button id="btn-create" class="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-sm font-semibold transition-colors">Buat Instance</button>
+        </form>
+      </div>
+
+      <!-- Daftar instance -->
+      <div class="rounded-2xl border border-white/10 overflow-hidden">
+        <div class="px-5 py-3 bg-white/5 flex items-center justify-between">
+          <h3 class="text-sm font-semibold">Instances</h3>
+          <button id="btn-refresh" class="text-[11px] text-slate-400 hover:text-slate-200 flex items-center gap-1"><i data-lucide="refresh-cw" class="w-3 h-3"></i> Refresh</button>
+        </div>
+        <table class="w-full text-sm">
+          <thead>
+            <tr class="text-left text-[11px] text-slate-500 border-b border-white/10">
+              <th class="px-5 py-2 font-medium">Instance</th>
+              <th class="px-3 py-2 font-medium">Status</th>
+              <th class="px-3 py-2 font-medium">DNS</th>
+              <th class="px-3 py-2 font-medium">SSL</th>
+              <th class="px-3 py-2 font-medium text-right">Aksi</th>
+            </tr>
+          </thead>
+          <tbody id="instances-body"></tbody>
+        </table>
+        <p id="empty-msg" class="hidden px-5 py-8 text-center text-xs text-slate-500">Belum ada instance. Buat yang pertama di atas.</p>
+      </div>
+    </section>
+  </div>
+
+  <!-- Modal logs -->
+  <div id="modal-logs" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-3xl rounded-2xl border border-white/10 bg-slate-900 overflow-hidden">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-white/10">
+        <h4 class="text-sm font-semibold" id="logs-title">Logs</h4>
+        <button id="btn-close-logs" class="text-slate-400 hover:text-white"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <pre id="logs-body" class="text-[11px] leading-relaxed text-slate-300 p-4 max-h-[60vh] overflow-auto whitespace-pre-wrap"></pre>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="hidden fixed bottom-5 right-5 z-50 rounded-xl border border-white/10 bg-slate-800 px-4 py-3 text-sm shadow-2xl max-w-sm"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

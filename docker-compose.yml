@@ -1,0 +1,20 @@
+services:
+  streambos:
+    build: .
+    image: streambos:latest
+    container_name: streambos
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+      # Kredensial Google Drive (service account) - hanya-baca
+      - ./credentials:/app/credentials:ro
+    environment:
+      # Kosongkan -> secret dibuat otomatis & disimpan di data/.secret_key
+      - STREAMBOS_SECRET=${STREAMBOS_SECRET:-}
+      - RTMP_URL=${RTMP_URL:-rtmp://a.rtmp.youtube.com/live2}
+      - MAX_RESTARTS=${MAX_RESTARTS:-0}
+      - YT_QUOTA_DAILY=${YT_QUOTA_DAILY:-10000}
+      - YT_POLL_SECONDS=${YT_POLL_SECONDS:-60}
+    # Anti-stop level container: selalu hidupkan kembali kecuali dihentikan manual.
+    restart: unless-stopped

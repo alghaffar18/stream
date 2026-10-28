@@ -1,0 +1,15 @@
+# Streambos - Aplikasi Live Streaming YouTube 24/7 (re-stream tanpa re-encode)
+# Kompatibel Python 3.11+ (termasuk 3.14)
+
+fastapi>=0.115.0
+uvicorn>=0.30.0
+pydantic>=2.11.0
+sqlalchemy>=2.0.30
+APScheduler>=3.10.4
+python-multipart>=0.0.9
+passlib>=1.7.4
+PyJWT>=2.8.0
+gdown>=5.2.0
+requests>=2.31.0
+google-api-python-client>=2.100.0
+google-auth>=2.30.0

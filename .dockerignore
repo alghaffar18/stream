@@ -1,0 +1,11 @@
+.venv
+venv
+data
+__pycache__
+*.pyc
+.git
+.gitignore
+node_modules
+.pm2
+.env
+README.md

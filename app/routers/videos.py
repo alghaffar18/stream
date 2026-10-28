@@ -1,0 +1,411 @@
+"""Router video: upload langsung, unduh Google Drive, daftar, rename (wajib), hapus."""
+import errno
+import os
+import shutil
+import tempfile
+import threading
+from uuid import uuid4
+
+import gdown
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from .. import config, gdrive, models, schemas, security
+from ..database import SessionLocal, get_db
+from ..ffmpeg_utils import make_thumbnail, probe_video
+from ..utils import iso_z, slugify
+
+router = APIRouter(prefix="/api/videos", tags=["videos"])
+
+
+# --------------------------------------------------------------------- helpers
+def _thumb_path(file_uid: str) -> str:
+    return os.path.join(str(config.THUMB_DIR), f"{file_uid}.jpg")
+
+
+def serialize_video(v: models.Video) -> dict:
+    return {
+        "id": v.id,
+        "display_name": v.display_name,
+        "original_name": v.original_name,
+        "ext": v.ext,
+        "size": v.size,
+        "duration": round(v.duration or 0, 1),
+        "width": v.width,
+        "height": v.height,
+        "video_codec": v.video_codec,
+        "audio_codec": v.audio_codec,
+        "media_type": v.media_type or "video",
+        "source": v.source,
+        "status": v.status,
+        "progress": v.progress,
+        "renamed": v.renamed,
+        "error": v.error or "",
+        "created_at": iso_z(v.created_at),
+        "has_thumbnail": os.path.exists(_thumb_path(v.file_uid)),
+        # Kompatibel YouTube tanpa re-encode butuh H.264 + AAC.
+        "copy_compatible": (v.video_codec in ("h264", "hevc")) and (v.audio_codec == "aac"),
+    }
+
+
+def _media_type_for_ext(ext: str) -> str:
+    return "audio" if (ext or "").lower() in config.AUDIO_EXT else "video"
+
+
+def _apply_probe(db: Session, video: models.Video, path: str):
+    info = probe_video(path)
+    video.duration = info["duration"]
+    video.width = info["width"]
+    video.height = info["height"]
+    video.video_codec = info["video_codec"]
+    video.audio_codec = info["audio_codec"]
+    # Audio murni (mp3 dll.) -> tidak ada stream video.
+    if not info["video_codec"] and video.media_type != "audio":
+        video.media_type = _media_type_for_ext(video.ext)
+    db.commit()
+    if (video.media_type or "video") == "video":
+        make_thumbnail(path, _thumb_path(video.file_uid))
+
+
+def _post_process(video_id: int):
+    """Probe metadata + buat thumbnail di background lalu set status ready."""
+    db = SessionLocal()
+    try:
+        video = db.get(models.Video, video_id)
+        if not video:
+            return
+        path = os.path.join(str(config.VIDEO_DIR), video.filename)
+        if os.path.exists(path):
+            _apply_probe(db, video, path)
+        video.status = "ready"
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        try:
+            v = db.get(models.Video, video_id)
+            if v:
+                v.status = "error"
+                v.error = str(exc)
+                db.commit()
+        except Exception:
+            pass
+    finally:
+        db.close()
+
+
+def recover_pending_videos():
+    """Saat startup: tangani video yang prosesnya terputus akibat restart/crash.
+
+    - status processing/uploading + file ada  -> proses ulang (probe+thumbnail).
+    - status processing/uploading + file hilang -> tandai error.
+    - status downloading (gdrive)               -> tandai error (unduhan terputus).
+    """
+    db = SessionLocal()
+    reprocess: list[int] = []
+    try:
+        pending = db.query(models.Video).filter(
+            models.Video.status.in_(["processing", "uploading"])
+        ).all()
+        for v in pending:
+            path = os.path.join(str(config.VIDEO_DIR), v.filename) if v.filename else ""
+            if path and os.path.exists(path):
+                reprocess.append(v.id)
+            else:
+                v.status = "error"
+                v.error = "Proses terputus. Silakan unggah ulang."
+        for v in db.query(models.Video).filter(models.Video.status == "downloading").all():
+            v.status = "error"
+            v.error = "Unduhan Google Drive terputus. Silakan ulangi."
+        db.commit()
+    except Exception:
+        db.rollback()
+    finally:
+        db.close()
+    for vid in reprocess:
+        threading.Thread(target=_post_process, args=(vid,), daemon=True).start()
+
+
+def _gdrive_worker(video_id: int, url: str):
+    """Unduh video dari Google Drive.
+
+    Utama: Drive API memakai service account (andal untuk file besar / privat
+    yang dibagikan ke email service account). Fallback: gdown (file publik).
+    """
+    db = SessionLocal()
+    tmp_dir = None
+    try:
+        video = db.get(models.Video, video_id)
+        if not video:
+            return
+        tmp_dir = tempfile.mkdtemp(dir=str(config.DATA_DIR))
+
+        def _set_progress(pct: int):
+            try:
+                video.progress = max(0, min(100, int(pct)))
+                db.commit()
+            except Exception:
+                db.rollback()
+
+        if gdrive.available():
+            meta = gdrive.get_metadata(gdrive.extract_file_id(url) or "")
+            orig = meta.get("name") or "video.mp4"
+            ext = (os.path.splitext(orig)[1] or ".mp4").lower()
+            out = os.path.join(tmp_dir, f"gdrive_download{ext}")
+            gdrive.download(url, out, progress_cb=_set_progress)
+        else:
+            out = gdown.download(url=url, output=tmp_dir + os.sep, quiet=True, fuzzy=True)
+            if not out or not os.path.exists(out):
+                raise RuntimeError(
+                    "Gagal mengunduh. Pastikan akses file 'Anyone with the link' dan link valid, "
+                    "atau pasang service account Google."
+                )
+            orig = os.path.basename(out)
+
+        if not out or not os.path.exists(out) or os.path.getsize(out) == 0:
+            raise RuntimeError("Unduhan gagal atau file kosong.")
+        ext = (os.path.splitext(out)[1] or ".mp4").lower()
+        if ext not in config.ALLOWED_EXT:
+            raise RuntimeError(f"Tipe file {ext} tidak didukung.")
+        stored = f"{video.file_uid}__{slugify(os.path.splitext(orig)[0])}{ext}"
+        dest = os.path.join(str(config.VIDEO_DIR), stored)
+        shutil.move(out, dest)
+
+        video.filename = stored
+        video.original_name = orig
+        if not video.display_name or video.display_name == "Google Drive Video":
+            video.display_name = orig
+        video.ext = ext
+        video.media_type = _media_type_for_ext(ext)
+        video.size = os.path.getsize(dest)
+        video.progress = 100
+        video.status = "processing"
+        db.commit()
+
+        _apply_probe(db, video, dest)
+        video.status = "ready"
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        try:
+            v = db.get(models.Video, video_id)
+            if v:
+                v.status = "error"
+                v.error = str(exc)
+                db.commit()
+        except Exception:
+            pass
+    finally:
+        if tmp_dir and os.path.isdir(tmp_dir):
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        db.close()
+
+
+# --------------------------------------------------------------------- routes
+@router.get("")
+def list_videos(db: Session = Depends(get_db), user=Depends(security.get_current_user)):
+    items = db.query(models.Video).order_by(models.Video.created_at.desc()).all()
+    return [serialize_video(v) for v in items]
+
+
+@router.post("/upload")
+async def upload_video(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    user=Depends(security.get_current_user),
+):
+    ext = (os.path.splitext(file.filename or "")[1] or "").lower()
+    if ext not in config.ALLOWED_EXT:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Ekstensi '{ext or '?'}' tidak didukung. Gunakan: {', '.join(sorted(config.ALLOWED_EXT))}",
+        )
+    file_uid = uuid4().hex[:12]
+    base = slugify(os.path.splitext(os.path.basename(file.filename))[0])
+    stored = f"{file_uid}__{base}{ext}"
+    dest = os.path.join(str(config.VIDEO_DIR), stored)
+
+    # Tanpa batas ukuran upload (streaming langsung ke disk per 1MB).
+    size = 0
+    try:
+        with open(dest, "wb") as out:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                out.write(chunk)
+    except OSError as exc:
+        # Hapus file parsial supaya tidak menyisakan sampah (memperparah disk penuh).
+        try:
+            if os.path.exists(dest):
+                os.remove(dest)
+        except OSError:
+            pass
+        if exc.errno == errno.ENOSPC:
+            raise HTTPException(
+                status_code=507,
+                detail="Penyimpanan penuh. Hapus beberapa media lama, lalu unggah lagi.",
+            )
+        raise HTTPException(status_code=500, detail=f"Gagal menyimpan file: {exc}")
+    finally:
+        await file.close()
+
+    video = models.Video(
+        file_uid=file_uid,
+        filename=stored,
+        display_name=file.filename,
+        original_name=file.filename,
+        ext=ext,
+        size=size,
+        media_type=_media_type_for_ext(ext),
+        source="upload",
+        status="processing",
+        renamed=False,
+    )
+    db.add(video)
+    db.commit()
+    db.refresh(video)
+    threading.Thread(target=_post_process, args=(video.id,), daemon=True).start()
+    return serialize_video(video)
+
+
+@router.post("/gdrive")
+def gdrive_video(
+    payload: schemas.GDriveRequest,
+    db: Session = Depends(get_db),
+    user=Depends(security.get_current_user),
+):
+    file_uid = uuid4().hex[:12]
+    video = models.Video(
+        file_uid=file_uid,
+        filename="",
+        display_name=(payload.display_name or "Google Drive Video").strip(),
+        original_name="",
+        ext=".mp4",
+        size=0,
+        source="gdrive",
+        status="downloading",
+        renamed=False,
+    )
+    db.add(video)
+    db.commit()
+    db.refresh(video)
+    threading.Thread(target=_gdrive_worker, args=(video.id, payload.url), daemon=True).start()
+    return serialize_video(video)
+
+
+@router.patch("/{video_id}")
+def rename_video(
+    video_id: int,
+    payload: schemas.VideoRename,
+    db: Session = Depends(get_db),
+    user=Depends(security.get_current_user),
+):
+    video = db.get(models.Video, video_id)
+    if not video:
+        raise HTTPException(404, "Media tidak ditemukan.")
+    if video.status != "ready":
+        raise HTTPException(400, "Media belum siap. Tunggu proses selesai sebelum ganti nama.")
+
+    raw = payload.display_name.strip()
+    base = slugify(os.path.splitext(raw)[0])
+    display = raw if raw.lower().endswith(video.ext) else raw + video.ext
+
+    # Cegah nama duplikat: video/musik tidak boleh punya nama sama (case-insensitive).
+    dup = (
+        db.query(models.Video)
+        .filter(models.Video.id != video.id)
+        .filter(func.lower(models.Video.display_name) == display.lower())
+        .first()
+    )
+    if dup:
+        kind = "musik" if (dup.media_type or "video") == "audio" else "video"
+        raise HTTPException(409, f"Nama \"{display}\" sudah dipakai {kind} lain. Gunakan nama yang berbeda.")
+
+    new_stored = f"{video.file_uid}__{base}{video.ext}"
+    old_path = os.path.join(str(config.VIDEO_DIR), video.filename)
+    new_path = os.path.join(str(config.VIDEO_DIR), new_stored)
+    if video.filename and os.path.exists(old_path) and new_stored != video.filename:
+        try:
+            os.rename(old_path, new_path)
+            video.filename = new_stored
+        except OSError:
+            pass
+
+    video.display_name = display
+    video.renamed = True
+    db.commit()
+    db.refresh(video)
+    return serialize_video(video)
+
+
+@router.get("/{video_id}/thumbnail")
+def video_thumbnail(video_id: int, db: Session = Depends(get_db)):
+    """Thumbnail dibuka tanpa auth agar mudah dipakai di tag <img>."""
+    video = db.get(models.Video, video_id)
+    if not video:
+        raise HTTPException(404, "Video tidak ditemukan.")
+    path = _thumb_path(video.file_uid)
+    if not os.path.exists(path):
+        raise HTTPException(404, "Thumbnail belum tersedia.")
+    return FileResponse(path, media_type="image/jpeg")
+
+
+@router.get("/{video_id}/download")
+def download_video(
+    video_id: int,
+    request: Request,
+    token: str = "",
+    db: Session = Depends(get_db),
+):
+    """Unduh file media asli (video/musik) sebagai attachment.
+
+    Auth via Bearer header ATAU ?token= — unduhan langsung dari browser
+    (<a href>/window.open) tidak bisa mengirim header Authorization.
+    """
+    auth = request.headers.get("authorization", "")
+    tok = auth[7:].strip() if auth.lower().startswith("bearer ") else token
+    user = security.user_from_token(tok, db) if tok else None
+    if user is None:
+        raise HTTPException(401, "Tidak terautentikasi")
+
+    video = db.get(models.Video, video_id)
+    if not video or not video.filename:
+        raise HTTPException(404, "Media tidak ditemukan.")
+    path = os.path.join(str(config.VIDEO_DIR), video.filename)
+    if not os.path.exists(path):
+        raise HTTPException(404, "File media tidak ada di disk.")
+
+    # Nama file unduhan = display name (sudah mengandung ekstensi setelah rename).
+    filename = video.display_name or video.original_name or video.filename
+    return FileResponse(path, filename=filename)
+
+
+@router.delete("/{video_id}")
+def delete_video(
+    video_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(security.get_current_user),
+):
+    video = db.get(models.Video, video_id)
+    if not video:
+        raise HTTPException(404, "Video tidak ditemukan.")
+    used = db.query(models.Stream).filter(models.Stream.video_id == video_id).count()
+    if used:
+        raise HTTPException(400, "Media masih dipakai stream. Hapus stream terkait terlebih dahulu.")
+    in_playlist = db.query(models.PlaylistItem).filter(models.PlaylistItem.video_id == video_id).count()
+    if in_playlist:
+        raise HTTPException(400, "Media masih dipakai playlist. Keluarkan dari playlist terlebih dahulu.")
+
+    if video.filename:
+        try:
+            os.remove(os.path.join(str(config.VIDEO_DIR), video.filename))
+        except OSError:
+            pass
+    try:
+        os.remove(_thumb_path(video.file_uid))
+    except OSError:
+        pass
+    db.delete(video)
+    db.commit()
+    return {"ok": True}
