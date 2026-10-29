@@ -464,11 +464,22 @@ function hhmmUtcToLocal(hhmm) {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
+function ytApiEnabled() {
+  // Instance "biasa" -> /youtube/status mengembalikan enabled:false.
+  return !state.youtube || state.youtube.enabled !== false;
+}
+
 function renderYouTubePill() {
   const pill = $('#btn-youtube');
   const label = $('#yt-label');
   if (!pill || !label) return;
   const yt = state.youtube;
+  if (!ytApiEnabled()) {
+    pill.classList.add('hidden');
+    const qp = $('#quota-pill');
+    if (qp) qp.classList.add('hidden');
+    return;
+  }
   const accounts = (yt && yt.accounts) || [];
   const on = accounts.length > 0;
   label.textContent = on
@@ -1297,7 +1308,7 @@ function openStreamModal(stream = null, presetVideo = null, presetPlaylist = nul
           <input id="sf-key" type="password" class="input pr-10" ${isEdit ? '' : 'required'} placeholder="${isEdit ? escapeHtml(`Key tersimpan: ${stream.stream_key_masked}`) : 'xxxx-xxxx-xxxx-xxxx'}" value="${escapeHtml(prefillKey)}" />
           <button type="button" id="sf-key-toggle" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"><i data-lucide="eye" class="w-4 h-4"></i></button>
         </div>
-        ${isEdit ? '<p class="text-[11px] text-slate-500 mt-1">Key lama tetap tersimpan. Isi field ini hanya untuk menggantinya.</p>' : '<p class="text-[11px] text-slate-500 mt-1">Ambil di YouTube Studio → Siaran Langsung → Kunci streaming — atau hubungkan akun YouTube (ikon di atas) untuk live otomatis.</p>'}
+        ${isEdit ? '<p class="text-[11px] text-slate-500 mt-1">Key lama tetap tersimpan. Isi field ini hanya untuk menggantinya.</p>' : `<p class="text-[11px] text-slate-500 mt-1">Ambil di YouTube Studio → Siaran Langsung → Kunci streaming${ytApiEnabled() ? ' — atau hubungkan akun YouTube (ikon di atas) untuk live otomatis' : ''}.</p>`}
       </div>
 
       <div>
@@ -1329,7 +1340,7 @@ function openStreamModal(stream = null, presetVideo = null, presetPlaylist = nul
           <span class="text-sm text-slate-400 shrink-0">menit</span>
         </div>
         <p class="text-[11px] text-slate-500 mt-1">Berhenti otomatis setelah durasi ini (dihitung sejak mulai). Bisa dipadukan dengan "Mulai sekarang" atau "Jadwalkan". Kosongkan untuk 24/7.</p>
-        <div id="sf-extend-wrap" class="flex items-center justify-between bg-white/5 rounded-lg px-3 py-2.5 mt-2">
+        ${ytApiEnabled() ? `<div id="sf-extend-wrap" class="flex items-center justify-between bg-white/5 rounded-lg px-3 py-2.5 mt-2">
           <div class="flex items-center gap-2">
             <i data-lucide="users" class="w-4 h-4 text-slate-400"></i>
             <div>
@@ -1341,7 +1352,7 @@ function openStreamModal(stream = null, presetVideo = null, presetPlaylist = nul
             <input id="sf-extend" type="checkbox" class="sr-only peer" ${isEdit && stream.auto_extend ? 'checked' : ''} />
             <div class="w-10 h-5 bg-white/15 rounded-full peer peer-checked:bg-brand-500 transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-5"></div>
           </label>
-        </div>
+        </div>` : ''}
       </div>
 
       <div class="flex items-center justify-between bg-white/5 rounded-lg px-3 py-2.5">

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # =============================================================================
 # Streambos - DEPLOY (di server baru)
-# Memasang dependensi sistem + Python + PM2, menjalankan app, dan opsional
-# menyiapkan DOMAIN + SSL otomatis (Caddy / Let's Encrypt).
+# Memasang dependensi sistem + Python + PM2, menjalankan PANEL (port 9000),
+# dan opsional menyiapkan DOMAIN + SSL otomatis (Caddy / Let's Encrypt).
+# Semua stream dibuat sebagai instance lewat UI panel — tanpa terminal lagi.
 #
 # Alur lengkap di server baru:
 #   apt update
@@ -57,15 +58,15 @@ fi
 mkdir -p data
 
 # --- 3) Jalankan via PM2 -----------------------------------------------------
-echo "[3/5] Menjalankan aplikasi via PM2 (streambos + streambos-panel)..."
+echo "[3/5] Menjalankan Streambos Panel via PM2 (port 9000)..."
 if command -v pm2 >/dev/null 2>&1; then
   pm2 delete streambos >/dev/null 2>&1 || true
   pm2 delete streambos-panel >/dev/null 2>&1 || true
-  pm2 start ecosystem.config.js
+  pm2 start ecosystem.config.js --only streambos-panel
   pm2 save >/dev/null 2>&1 || true
 else
   echo "  ! PM2 belum terpasang. Pasang dulu: sudo npm install -g pm2"
-  echo "    Lalu jalankan: pm2 start ecosystem.config.js && pm2 save"
+  echo "    Lalu jalankan: pm2 start ecosystem.config.js --only streambos-panel && pm2 save"
 fi
 
 # --- 4) Domain + SSL (opsional, via Caddy) -----------------------------------
@@ -98,9 +99,9 @@ setup_domain() {
   else
     cat >> "$cf" <<EOF
 
-# Streambos
+# Streambos Panel
 $domain {
-	reverse_proxy 127.0.0.1:$PORT
+	reverse_proxy 127.0.0.1:${PANEL_PORT:-9000}
 	encode zstd gzip
 	header {
 		X-Content-Type-Options nosniff
@@ -139,7 +140,7 @@ EOF
 echo "[4/5] Menyiapkan domain + SSL (opsional)..."
 DOMAIN="${DOMAIN:-}"
 if [ -z "$DOMAIN" ] && [ -t 0 ]; then
-  echo "  Isi domain (mis. live.example.com) agar app diakses via HTTPS."
+  echo "  Isi domain untuk PANEL (mis. panel.example.com) agar diakses via HTTPS."
   read -rp "  Domain (kosongkan untuk lewati): " DOMAIN || true
 fi
 
@@ -186,12 +187,13 @@ fi
 # --- 5) Info akhir -----------------------------------------------------------
 echo "[5/5] Selesai!"
 echo "----------------------------------------------"
-echo " App   :  $SITE_URL"
-echo " Panel :  $PANEL_URL   <- buat instance per subdomain dari sini"
-echo " Log   :  pm2 logs streambos   |   pm2 logs streambos-panel"
-echo " Boot  :  jalankan 'pm2 startup' lalu 'pm2 save' agar auto-start saat reboot."
+echo " Panel :  $PANEL_URL   <- semuanya dikelola dari sini"
 if [ "$SITE_URL" = "https://$DOMAIN" ]; then
+  echo "         $SITE_URL (domain utama -> panel)"
   echo " SSL   :  otomatis Let's Encrypt via Caddy (pastikan port 80/443 terbuka)."
-  echo " YT    :  isi 'Domain publik' = $SITE_URL di menu YouTube agar OAuth cocok."
 fi
+echo " Buat  :  'Instance Baru' -> Biasa (stream key) atau YouTube API"
+echo "         (Client ID/Secret dari Google Cloud Console diisi di panel)."
+echo " Log   :  pm2 logs streambos-panel   |   pm2 logs streambos-<nama>"
+echo " Boot  :  jalankan 'pm2 startup' lalu 'pm2 save' agar auto-start saat reboot."
 echo "----------------------------------------------"

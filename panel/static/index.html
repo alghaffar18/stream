@@ -73,10 +73,22 @@
       <div class="rounded-2xl border border-white/10 bg-white/5 p-5">
         <h3 class="text-sm font-semibold flex items-center gap-2 mb-1"><i data-lucide="plus-circle" class="w-4 h-4 text-emerald-400"></i> Instance Baru</h3>
         <p class="text-[11px] text-slate-500 mb-4">Buat A-record subdomain ke IP server dulu. SSL &amp; proses dibuat otomatis.</p>
-        <form id="form-create" class="flex flex-wrap gap-2">
-          <input name="name" required placeholder="nama (mis. tv2)" pattern="[a-z0-9][a-z0-9-]{1,29}" class="w-44 rounded-lg bg-slate-900 border border-white/10 px-3 py-2 text-sm outline-none focus:border-emerald-500/60" />
-          <input name="domain" required placeholder="tv2.example.com" class="flex-1 min-w-[220px] rounded-lg bg-slate-900 border border-white/10 px-3 py-2 text-sm outline-none focus:border-emerald-500/60" />
-          <button id="btn-create" class="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-sm font-semibold transition-colors">Buat Instance</button>
+        <form id="form-create" class="space-y-2">
+          <div class="flex flex-wrap gap-2">
+            <input name="name" required placeholder="nama (mis. tv2)" pattern="[a-z0-9][a-z0-9-]{1,29}" class="w-44 rounded-lg bg-slate-900 border border-white/10 px-3 py-2 text-sm outline-none focus:border-emerald-500/60" />
+            <input name="domain" id="create-domain" required placeholder="tv2.example.com" class="flex-1 min-w-[220px] rounded-lg bg-slate-900 border border-white/10 px-3 py-2 text-sm outline-none focus:border-emerald-500/60" />
+            <select name="instance_type" id="create-type" class="rounded-lg bg-slate-900 border border-white/10 px-3 py-2 text-sm outline-none focus:border-emerald-500/60">
+              <option value="biasa">Biasa (stream key)</option>
+              <option value="yt">YouTube API</option>
+            </select>
+            <button id="btn-create" class="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-sm font-semibold transition-colors">Buat Instance</button>
+          </div>
+          <div id="create-yt" class="hidden grid sm:grid-cols-2 gap-2 rounded-xl border border-rose-500/20 bg-rose-500/5 p-3">
+            <input name="yt_client_id" placeholder="Client ID (xxxx.apps.googleusercontent.com)" class="rounded-lg bg-slate-900 border border-white/10 px-3 py-2 text-xs font-mono outline-none focus:border-rose-500/60" />
+            <input name="yt_client_secret" type="password" placeholder="Client Secret (GOCSPX-…)" class="rounded-lg bg-slate-900 border border-white/10 px-3 py-2 text-xs font-mono outline-none focus:border-rose-500/60" />
+            <p class="sm:col-span-2 text-[11px] text-slate-400">Daftarkan <b>Authorized redirect URI</b> ini di Google Cloud Console → Credentials → OAuth client:<br>
+              <code id="create-redir" class="font-mono text-rose-300 select-all">https://SUBDOMAIN/api/youtube/oauth/callback</code></p>
+          </div>
         </form>
       </div>
 

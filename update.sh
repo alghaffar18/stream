@@ -24,5 +24,9 @@ echo "[2/3] Memasang/memperbarui paket Python..."
 
 echo "[3/3] Restart semua proses PM2 (app + panel + instance)..."
 pm2 restart all
+# Server lama mungkin belum punya proses panel — nyalakan bila belum ada.
+pm2 describe streambos-panel >/dev/null 2>&1 \
+  || pm2 start ecosystem.config.js --only streambos-panel
+pm2 save >/dev/null 2>&1 || true
 
-echo "Selesai. Cek status: pm2 list   |   log: pm2 logs streambos"
+echo "Selesai. Cek status: pm2 list   |   log: pm2 logs streambos-panel"

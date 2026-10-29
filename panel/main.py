@@ -28,6 +28,9 @@ class LoginIn(BaseModel):
 class InstanceIn(BaseModel):
     name: str = Field(min_length=2, max_length=30)
     domain: str = Field(min_length=4, max_length=253)
+    instance_type: str | None = None      # 'biasa' | 'yt' (None = jangan ubah)
+    yt_client_id: str | None = None
+    yt_client_secret: str | None = None
 
 
 class ActionIn(BaseModel):
@@ -45,6 +48,7 @@ db.init()
 def _instance_dict(row: dict, statuses: dict, dns: bool = False) -> dict:
     pm2name = provision.pm2_name(row["name"])
     st = statuses.get(pm2name) or {}
+    itype = row.get("instance_type") or "biasa"
     out = {
         "id": row["id"],
         "name": row["name"],
@@ -53,6 +57,12 @@ def _instance_dict(row: dict, statuses: dict, dns: bool = False) -> dict:
         "url": f"https://{row['domain']}",
         "caddy_ok": bool(row["caddy_ok"]),
         "created_at": row["created_at"],
+        "instance_type": itype,
+        # client_id aman ditampilkan; secret tidak pernah dikirim ke UI.
+        "yt_client_id": row.get("yt_client_id") or "",
+        "has_yt_secret": bool((row.get("yt_client_secret") or "").strip()),
+        "redirect_uri": (f"https://{row['domain']}/api/youtube/oauth/callback"
+                         if itype == "yt" else ""),
         "pm2": st,
     }
     if dns:
@@ -167,15 +177,26 @@ def create_instance(payload: InstanceIn, _=Depends(auth.require_admin)):
     if not provision.uvicorn_available():
         raise HTTPException(500, ".venv/uvicorn belum ada — jalankan deploy.sh dulu.")
 
+    itype = (payload.instance_type or "biasa").strip().lower()
+    if itype not in ("biasa", "yt"):
+        raise HTTPException(400, "Tipe instance tidak dikenal (biasa / yt).")
+    cid = (payload.yt_client_id or "").strip()
+    csec = (payload.yt_client_secret or "").strip()
+    if itype == "yt" and (not cid or not csec):
+        raise HTTPException(400, "Instance YouTube API wajib Client ID & Client Secret "
+                                 "(dari Google Cloud Console).")
+
     port = provision.allocate_port()
-    ok, out = provision.pm2_start(name, domain, port)
+    # Teruskan tipe+kredensial secara eksplisit — baris DB belum ditulis di sini.
+    inst_env = {"instance_type": itype, "yt_client_id": cid, "yt_client_secret": csec}
+    ok, out = provision.pm2_start(name, domain, port, inst_env)
     if not ok:
         raise HTTPException(500, f"PM2 gagal menjalankan instance: {out[:300]}")
 
     caddy_ok, caddy_msg = (False, "Caddy belum terpasang — domain belum aktif.")
     if provision.caddy_available():
         caddy_ok, caddy_msg = provision.write_site(name, domain, port)
-    inst_id = db.add_instance(name, domain, port, caddy_ok)
+    inst_id = db.add_instance(name, domain, port, caddy_ok, itype, cid, csec)
 
     row = db.get_instance(inst_id)
     return {
@@ -213,7 +234,8 @@ def instance_action(inst_id: int, payload: ActionIn, _=Depends(auth.require_admi
 
 @app.patch("/api/instances/{inst_id}")
 def update_domain(inst_id: int, payload: InstanceIn, _=Depends(auth.require_admin)):
-    """Ganti domain instance: tulis ulang site Caddy + restart dgn env baru."""
+    """Ubah domain / tipe / kredensial YouTube instance. Field yang None di payload
+    tidak diubah. Setelah update: site Caddy + proses di-restart dgn env baru."""
     row = db.get_instance(inst_id)
     if not row:
         raise HTTPException(404, "Instance tidak ditemukan.")
@@ -227,15 +249,36 @@ def update_domain(inst_id: int, payload: InstanceIn, _=Depends(auth.require_admi
     if owner and owner != f"instance:{name}":
         raise HTTPException(409, f"Domain sudah dipakai oleh {owner}.")
 
+    fields: dict = {}
+    if payload.instance_type is not None:
+        it = payload.instance_type.strip().lower()
+        if it not in ("biasa", "yt"):
+            raise HTTPException(400, "Tipe instance tidak dikenal (biasa / yt).")
+        fields["instance_type"] = it
+    if payload.yt_client_id is not None:
+        fields["yt_client_id"] = payload.yt_client_id.strip()
+    if payload.yt_client_secret is not None and payload.yt_client_secret.strip():
+        fields["yt_client_secret"] = payload.yt_client_secret.strip()
+
+    # Bila hasil akhir tipe='yt', kredensial efektif wajib lengkap.
+    new_type = fields.get("instance_type", row.get("instance_type") or "biasa")
+    eff_cid = fields.get("yt_client_id", row.get("yt_client_id") or "")
+    eff_sec = fields.get("yt_client_secret", row.get("yt_client_secret") or "")
+    if new_type == "yt" and (not eff_cid or not eff_sec):
+        raise HTTPException(400, "Tipe YouTube API wajib Client ID & Client Secret.")
+
     caddy_ok = row["caddy_ok"]
-    if provision.caddy_available():
+    if domain != row["domain"] and provision.caddy_available():
         caddy_ok, msg = provision.write_site(name, domain, row["port"])
         if not caddy_ok:
             raise HTTPException(500, f"Gagal update Caddy: {msg}")
+    fields["domain"] = domain
+    fields["caddy_ok"] = bool(caddy_ok)
+    # Tulis DB dulu supaya ecosystem yang digenerate membawa env terbaru.
+    db.update_instance(inst_id, **fields)
     ok, out = provision.pm2_restart(name, domain, row["port"])
     if not ok:
         raise HTTPException(500, f"Restart gagal: {out[:300]}")
-    db.update_instance(inst_id, domain=domain, caddy_ok=bool(caddy_ok))
     return {"ok": True, "caddy_ok": bool(caddy_ok)}
 
 

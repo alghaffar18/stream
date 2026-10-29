@@ -143,6 +143,8 @@ def get_settings(db) -> models.YouTubeSettings:
 
 def connected_accounts(db) -> list[models.YouTubeSettings]:
     """Semua channel yang terhubung (tiap baris youtube_settings = 1 channel)."""
+    if not config.YOUTUBE_API_ENABLED:
+        return []   # instance "biasa" — seluruh alur API jadi no-op
     return (db.query(models.YouTubeSettings)
               .filter_by(connected=True)
               .order_by(models.YouTubeSettings.id).all())
@@ -158,6 +160,8 @@ def get_account(db, account_id) -> models.YouTubeSettings | None:
 def stream_account(db, s: models.Stream) -> models.YouTubeSettings | None:
     """Akun channel penyuplai stream. Stream lama (NULL) -> akun terhubung
     pertama, lalu dikunci agar tak berpindah saat akun lain ditambah."""
+    if not config.YOUTUBE_API_ENABLED:
+        return None
     if getattr(s, "youtube_account_id", None):
         return get_account(db, s.youtube_account_id)
     first = next(iter(connected_accounts(db)), None)

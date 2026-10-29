@@ -19,6 +19,12 @@ router = APIRouter(prefix="/api/youtube", tags=["youtube"])
 legal_router = APIRouter(tags=["legal"])  # /privacy & /tos (publik)
 
 
+def _require_enabled() -> None:
+    """Instance "biasa" (Panel menyetel YOUTUBE_API_ENABLED=0) -> fitur mati."""
+    if not config.YOUTUBE_API_ENABLED:
+        raise HTTPException(404, "Fitur YouTube API dinonaktifkan untuk instance ini.")
+
+
 def _account_dict(yt: models.YouTubeSettings) -> dict:
     return {
         "id": yt.id,
@@ -36,6 +42,7 @@ def _status_dict(request: Request, yt: models.YouTubeSettings, db=None) -> dict:
         else ([yt] if yt.connected else [])
     first = accounts[0] if accounts else None
     return {
+        "enabled": True,
         "configured": youtube_api.configured(yt),
         "connected": bool(accounts),
         "accounts": [_account_dict(a) for a in accounts],
@@ -58,12 +65,21 @@ def _status_dict(request: Request, yt: models.YouTubeSettings, db=None) -> dict:
 @router.get("/status")
 def status(request: Request, db: Session = Depends(get_db),
            user=Depends(security.get_current_user)):
+    if not config.YOUTUBE_API_ENABLED:
+        # Respons minimal: UI menyembunyikan total fitur YouTube.
+        return {"enabled": False, "configured": False, "connected": False,
+                "accounts": [], "client_id": "", "has_client_secret": False,
+                "env_credentials": False, "redirect_uri": "",
+                "channel_id": "", "channel_title": "", "channel_thumbnail": "",
+                "connected_at": None, "scopes": "", "public_url": "",
+                "app_name": config.APP_NAME, "contact_email": ""}
     return _status_dict(request, youtube_api.get_settings(db), db)
 
 
 @router.post("/config")
 def save_config(payload: schemas.YouTubeConfig, request: Request,
                 db: Session = Depends(get_db), user=Depends(security.get_current_user)):
+    _require_enabled()
     yt = youtube_api.get_settings(db)
     if yt.client_id != payload.client_id or yt.client_secret != payload.client_secret:
         # Kredensial berubah -> SEMUA token akun tak lagi valid.
@@ -83,6 +99,7 @@ def save_config(payload: schemas.YouTubeConfig, request: Request,
 @router.post("/domain")
 def save_domain(payload: schemas.YouTubeDomain, request: Request,
                 db: Session = Depends(get_db), user=Depends(security.get_current_user)):
+    _require_enabled()
     yt = youtube_api.get_settings(db)
     yt.public_url = payload.public_url.strip().rstrip("/")
     yt.app_name = payload.app_name.strip() or "Streambos"
@@ -95,6 +112,7 @@ def save_domain(payload: schemas.YouTubeDomain, request: Request,
 @router.get("/auth-url")
 def auth_url(request: Request, db: Session = Depends(get_db),
              user=Depends(security.get_current_user)):
+    _require_enabled()
     yt = youtube_api.get_settings(db)
     if not youtube_api.configured(yt):
         raise HTTPException(400, "Isi client_id & client_secret dulu.")
@@ -108,6 +126,8 @@ def auth_url(request: Request, db: Session = Depends(get_db),
 @router.get("/oauth/callback")
 def oauth_callback(code: str = "", state: str = "", error: str = "",
                    request: Request = None, db: Session = Depends(get_db)):
+    if not config.YOUTUBE_API_ENABLED:
+        return RedirectResponse("/?yt=error&msg=disabled")
     if error:
         return RedirectResponse(f"/?yt=error&msg={error}")
     if not youtube_api.check_state(state or ""):
@@ -128,6 +148,7 @@ def list_broadcasts(account_id: int = 0, db: Session = Depends(get_db),
     """Daftar siaran sebelumnya di channel — kandidat 'setelan sebelumnya' yang
     disalin saat broadcast baru dibuat (seperti dialog di YouTube Studio).
     `account_id` memilih channel; default = akun terhubung pertama."""
+    _require_enabled()
     acct = youtube_api.get_account(db, account_id) if account_id else \
         next(iter(youtube_api.connected_accounts(db)), None)
     if not acct or not acct.connected:
@@ -151,6 +172,7 @@ def disconnect(request: Request, account_id: int = 0,
                db: Session = Depends(get_db),
                user=Depends(security.get_current_user)):
     """Putuskan satu akun (`account_id`); tanpa account_id -> putuskan semua."""
+    _require_enabled()
     if account_id:
         acct = youtube_api.get_account(db, account_id)
         if acct:

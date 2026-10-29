@@ -75,11 +75,16 @@ def _ecosystem_file(name: str) -> Path:
     return config.ECO_DIR / f"{name}.config.js"
 
 
-def _write_ecosystem(name: str, domain: str, port: int) -> Path:
+def _write_ecosystem(name: str, domain: str, port: int,
+                     inst: dict | None = None) -> Path:
     """File konfigurasi PM2 per instance — env dibekukan di sini supaya
-    restart/pm2 resurrect selalu memakai data dir & domain yang benar."""
+    restart/pm2 resurrect selalu memakai data dir & domain yang benar.
+    `inst` = baris instance (tipe + kredensial YT); bila None dibaca dari DB."""
     data_dir = config.INSTANCES_DIR / name / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
+    if inst is None:
+        inst = db.find_instance(name=name) or {}
+    yt_on = (inst.get("instance_type") or "biasa") == "yt"
     eco = _ecosystem_file(name)
     eco.write_text(f"""// Auto-generated oleh Streambos Panel — jangan edit manual.
 module.exports = {{
@@ -99,6 +104,9 @@ module.exports = {{
       PYTHONUNBUFFERED: '1',
       STREAMBOS_DATA_DIR: {json.dumps(str(data_dir))},
       PUBLIC_URL: 'https://{domain}',
+      YOUTUBE_API_ENABLED: '{"1" if yt_on else "0"}',
+      YOUTUBE_CLIENT_ID: {json.dumps((inst.get("yt_client_id") or "") if yt_on else "")},
+      YOUTUBE_CLIENT_SECRET: {json.dumps((inst.get("yt_client_secret") or "") if yt_on else "")},
     }},
   }}],
 }};
@@ -106,8 +114,9 @@ module.exports = {{
     return eco
 
 
-def pm2_start(name: str, domain: str, port: int) -> tuple[bool, str]:
-    eco = _write_ecosystem(name, domain, port)
+def pm2_start(name: str, domain: str, port: int,
+              inst: dict | None = None) -> tuple[bool, str]:
+    eco = _write_ecosystem(name, domain, port, inst)
     rc, out = _run([config.PM2_BIN, "start", str(eco)], timeout=90)
     _run([config.PM2_BIN, "save"], timeout=30)
     return rc == 0, out

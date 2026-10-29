@@ -105,6 +105,9 @@ YOUTUBE_REDIRECT_URI = os.getenv("YOUTUBE_REDIRECT_URI", "")
 # Override client id/secret lewat env (opsional — bisa juga diisi dari UI/DB).
 YOUTUBE_CLIENT_ID = os.getenv("YOUTUBE_CLIENT_ID", "")
 YOUTUBE_CLIENT_SECRET = os.getenv("YOUTUBE_CLIENT_SECRET", "")
+# Saklar fitur YouTube API — Panel menyetel "0" untuk instance "biasa"
+# (hanya stream key manual): endpoint & UI YouTube dinonaktifkan total.
+YOUTUBE_API_ENABLED = os.getenv("YOUTUBE_API_ENABLED", "1") not in ("0", "false", "False", "no")
 # Batas kuota harian project (default YouTube Data API = 10.000 unit, reset
 # tiap 00:00 Pacific). Override lewat env bila kuota sudah dinaikkan via audit.
 YOUTUBE_QUOTA_DAILY = int(os.getenv("YT_QUOTA_DAILY", "10000"))

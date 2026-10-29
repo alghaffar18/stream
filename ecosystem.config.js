@@ -3,7 +3,8 @@
 // PM2 memberi lapisan "anti-stop" tambahan: bila proses mati, otomatis dihidupkan.
 //
 // Dua proses:
-//  - streambos        : aplikasi utama (port 8000)
+//  - streambos        : aplikasi utama (port 8000) — OPSIONAL; deploy.sh baru
+//                       hanya menjalankan panel (semua stream lewat instance).
 //  - streambos-panel  : panel multi-instance (port 9000) — membuat instance
 //                       baru per subdomain lewat UI web, tanpa terminal.
 // Instance yang dibuat panel TIDAK tertulis di file ini — tiap instance punya

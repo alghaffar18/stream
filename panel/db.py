@@ -30,10 +30,24 @@ def init() -> None:
             domain TEXT UNIQUE NOT NULL,
             port INTEGER NOT NULL,
             caddy_ok INTEGER NOT NULL DEFAULT 0,
+            instance_type TEXT NOT NULL DEFAULT 'biasa',
+            yt_client_id TEXT NOT NULL DEFAULT '',
+            yt_client_secret TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
         """)
+        # Migrasi additif untuk panel.db lama (kolom belum ada).
+        cols = {r[1] for r in c.execute("PRAGMA table_info(instances)")}
+        if "instance_type" not in cols:
+            c.execute("ALTER TABLE instances ADD COLUMN instance_type TEXT NOT NULL DEFAULT 'biasa'")
+            # Instance yang sudah ada sebelumnya berfitur penuh -> tandai 'yt'
+            # agar perilaku tidak berubah (menu YouTube tetap tampil).
+            c.execute("UPDATE instances SET instance_type='yt'")
+        if "yt_client_id" not in cols:
+            c.execute("ALTER TABLE instances ADD COLUMN yt_client_id TEXT NOT NULL DEFAULT ''")
+        if "yt_client_secret" not in cols:
+            c.execute("ALTER TABLE instances ADD COLUMN yt_client_secret TEXT NOT NULL DEFAULT ''")
 
 
 def _row_to_dict(r: sqlite3.Row | None) -> dict | None:
@@ -79,13 +93,15 @@ def find_instance(name: str = "", domain: str = "") -> dict | None:
         return _row_to_dict(c.execute(q, args).fetchone())
 
 
-def add_instance(name: str, domain: str, port: int, caddy_ok: bool) -> int:
+def add_instance(name: str, domain: str, port: int, caddy_ok: bool,
+                 instance_type: str = "biasa", yt_client_id: str = "",
+                 yt_client_secret: str = "") -> int:
     with _lock, _conn() as c:
         cur = c.execute(
-            "INSERT INTO instances(name, domain, port, caddy_ok, created_at) "
-            "VALUES(?,?,?,?,?)",
-            (name, domain, port, 1 if caddy_ok else 0,
-             datetime.utcnow().isoformat()),
+            "INSERT INTO instances(name, domain, port, caddy_ok, instance_type, "
+            "yt_client_id, yt_client_secret, created_at) VALUES(?,?,?,?,?,?,?,?)",
+            (name, domain, port, 1 if caddy_ok else 0, instance_type,
+             yt_client_id, yt_client_secret, datetime.utcnow().isoformat()),
         )
         return int(cur.lastrowid)
 
