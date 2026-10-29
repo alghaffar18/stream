@@ -38,6 +38,8 @@ _bc_sync_at: dict[int, datetime] = {}     # jeda sinkronisasi status broadcast
 _live_retry_at: dict[int, datetime] = {}  # jeda retry transisi auto-live per stream
 _live_confirmed: set[str] = set()         # broadcast_id yang sudah terpantau 'live'
 _pending_since: dict[str, datetime] = {}  # bid -> sejak kapan belum 'live'
+_bc_poll_at: dict[str, datetime] = {}     # bid -> poll status berikutnya (adaptif)
+_live_retry_n: dict[int, int] = {}        # percobaan transisi 'live' gagal beruntun
 # Broadcast yang tertahan >_BC_STUCK_MINUTES tanpa jadi 'live' (mis. ffmpeg gagal
 # push / key salah) diturunkan ke sinkronisasi berkala — tanpa ini bc_map ditarik
 # tiap siklus selamanya = badai kuota terbesar saat ada masalah siaran.
@@ -370,8 +372,16 @@ def _refresh_viewers():
                             and s.yt_broadcast_id not in _live_confirmed):
                         continue
                     since = _pending_since.setdefault(s.yt_broadcast_id, now)
-                    if now - since < timedelta(minutes=_BC_STUCK_MINUTES):
-                        pending_live = True  # baru -> pantau tiap siklus
+                    if now - since >= timedelta(minutes=_BC_STUCK_MINUTES):
+                        continue
+                    # Poll adaptif: 60 dtk pada 10 menit pertama (transisi
+                    # biasanya cepat), lalu 5 menit sampai cutoff — broadcast
+                    # yang lama nyangkut tak lagi dipoll tiap menit.
+                    if (_bc_poll_at.get(s.yt_broadcast_id) or datetime.min) > now:
+                        continue
+                    pending_live = True
+                    step = 60 if now - since < timedelta(minutes=10) else 300
+                    _bc_poll_at[s.yt_broadcast_id] = now + timedelta(seconds=step)
                 sync_due = (_bc_sync_at.get(acct.id) or datetime.min) <= now
                 if pending_live or sync_due:
                     if sync_due:
@@ -391,6 +401,7 @@ def _refresh_viewers():
                             if lc == "live":
                                 _live_confirmed.add(bid)
                                 _pending_since.pop(bid, None)
+                                _bc_poll_at.pop(bid, None)
                     except Exception:
                         bc_map = None
 
@@ -421,6 +432,7 @@ def _refresh_viewers():
                     pass
                 _live_confirmed.discard(s.yt_broadcast_id)
                 _pending_since.pop(s.yt_broadcast_id, None)
+                _bc_poll_at.pop(s.yt_broadcast_id, None)
                 _autostop_off.discard(s.yt_broadcast_id)
                 s.yt_broadcast_id = None
                 s.last_viewers = None
@@ -472,12 +484,22 @@ def _refresh_viewers():
                         if bc_map.get(s.yt_broadcast_id, ("", ""))[0] in ("ready", "testing"):
                             if (_live_retry_at.get(s.id) or datetime.min) > now:
                                 continue
+                            # Backoff eksponensial per stream: transisi 'live'
+                            # yang terus gagal (feed mati/key salah) dulunya
+                            # di-retry tiap 120 dtk = ~50 unit/2 mnt = badai
+                            # kuota saat outage. Sekarang 120→240→480→900 dtk.
+                            n = _live_retry_n.get(s.id, 0)
                             _live_retry_at[s.id] = now + timedelta(
-                                seconds=config.YT_LIVE_RETRY_SECONDS)
+                                seconds=min(
+                                    config.YT_LIVE_RETRY_SECONDS * (2 ** n),
+                                    900))
+                            _live_retry_n[s.id] = n + 1
                             if youtube_api.transition(db, acct, s.yt_broadcast_id, "live"):
                                 _live_confirmed.add(s.yt_broadcast_id)
                                 _pending_since.pop(s.yt_broadcast_id, None)
+                                _bc_poll_at.pop(s.yt_broadcast_id, None)
                                 _live_retry_at.pop(s.id, None)
+                                _live_retry_n.pop(s.id, None)
                     except Exception:
                         pass
 
