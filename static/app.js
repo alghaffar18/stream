@@ -119,6 +119,21 @@ function toast(message, type = 'info', timeout = 3800) {
   }, timeout);
 }
 
+async function copyText(txt) {
+  if (navigator.clipboard && window.isSecureContext) {
+    await navigator.clipboard.writeText(txt);
+    return;
+  }
+  const ta = document.createElement('textarea');
+  ta.value = txt;
+  ta.style.cssText = 'position:fixed;opacity:0';
+  document.body.appendChild(ta);
+  ta.focus();
+  ta.select();
+  document.execCommand('copy');
+  ta.remove();
+}
+
 /* ----------------------------------------------------------------- api */
 async function api(path, opts = {}) {
   const { method = 'GET', body = null, headers = {} } = opts;
@@ -569,8 +584,8 @@ async function openYouTubeModal() {
     </div>`, { size: 'max-w-md' });
 
   $('#yt-copy').addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText($('#yt-redir').textContent.trim()); toast('Redirect URI disalin.', 'success'); }
-    catch { toast('Gagal menyalin.', 'warn'); }
+    try { await copyText($('#yt-redir').textContent.trim()); toast('Redirect URI disalin.', 'success'); }
+    catch { toast('Salin manual: ' + $('#yt-redir').textContent.trim(), 'info'); }
   });
 
   $('#yt-save').addEventListener('click', async (e) => {
@@ -1157,7 +1172,7 @@ function openGDriveModal() {
   });
   const copyBtn = $('#gd-copy');
   if (copyBtn) copyBtn.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(saEmail); toast('Email service account disalin.', 'success'); }
+    try { await copyText(saEmail); toast('Email service account disalin.', 'success'); }
     catch { toast('Salin manual: ' + saEmail, 'info'); }
   });
 }

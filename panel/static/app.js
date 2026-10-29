@@ -50,8 +50,20 @@ function startPoll() {
 function stopPoll() { if (pollTimer) clearInterval(pollTimer); pollTimer = null; }
 
 async function copyText(txt, label) {
-  try { await navigator.clipboard.writeText(txt); toast((label || "Disalin") + "."); }
-  catch { toast("Gagal menyalin.", false); }
+  try {
+    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(txt);
+    else {
+      const ta = document.createElement("textarea");
+      ta.value = txt;
+      ta.style.cssText = "position:fixed;opacity:0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    toast((label || "Disalin") + ".");
+  } catch { toast("Gagal menyalin — salin manual: " + txt, false); }
 }
 window.copyText = copyText;
 
