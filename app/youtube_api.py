@@ -63,14 +63,19 @@ def _pt_day(delta_days: int = 0) -> str:
 
 def _quota_cost(method: str, path: str) -> int:
     """Biaya kuota resmi per endpoint (tabel 'Quota Calculator' YouTube Data
-    API v3). Semua liveBroadcasts/liveStreams = 1 unit; videos.update = 50;
-    thumbnails.set = 50; request tak dikenal minimal 1."""
-    resource = path.strip("/").split("/")[0]
+    API v3): insert broadcast/stream = 400; bind/update/transition/delete = 50;
+    thumbnails.set = 100; videos/channels write = 50; semua GET = 1."""
+    segs = path.strip("/").split("/")
+    resource = segs[0]
     if resource in ("liveBroadcasts", "liveStreams"):
-        return 1
-    if resource == "videos":
-        return 1 if method == "GET" else 50
-    if resource == "channels":
+        if method == "GET":
+            return 1
+        if method == "POST" and len(segs) == 1:
+            return 400  # insert
+        return 50       # bind / transition / update / delete
+    if resource == "thumbnails":
+        return 100      # thumbnails.set
+    if resource in ("videos", "channels"):
         return 1 if method == "GET" else 50
     return 1
 
