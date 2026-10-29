@@ -27,7 +27,7 @@ def init() -> None:
         CREATE TABLE IF NOT EXISTS instances(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT UNIQUE NOT NULL,
-            domain TEXT UNIQUE NOT NULL,
+            domain TEXT UNIQUE,
             port INTEGER NOT NULL,
             caddy_ok INTEGER NOT NULL DEFAULT 0,
             instance_type TEXT NOT NULL DEFAULT 'biasa',
@@ -48,6 +48,30 @@ def init() -> None:
             c.execute("ALTER TABLE instances ADD COLUMN yt_client_id TEXT NOT NULL DEFAULT ''")
         if "yt_client_secret" not in cols:
             c.execute("ALTER TABLE instances ADD COLUMN yt_client_secret TEXT NOT NULL DEFAULT ''")
+        # Kolom domain lama NOT NULL -> rebuild agar NULL diizinkan
+        # (instance "biasa" boleh tanpa domain = akses langsung via IP:port).
+        info = {r[1]: r for r in c.execute("PRAGMA table_info(instances)")}
+        if info.get("domain") and info["domain"][3]:
+            c.executescript("""
+            CREATE TABLE instances_n(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT UNIQUE NOT NULL,
+                domain TEXT UNIQUE,
+                port INTEGER NOT NULL,
+                caddy_ok INTEGER NOT NULL DEFAULT 0,
+                instance_type TEXT NOT NULL DEFAULT 'biasa',
+                yt_client_id TEXT NOT NULL DEFAULT '',
+                yt_client_secret TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+            INSERT INTO instances_n
+              (id,name,domain,port,caddy_ok,instance_type,yt_client_id,
+               yt_client_secret,created_at)
+              SELECT id,name,domain,port,caddy_ok,instance_type,yt_client_id,
+                     yt_client_secret,created_at FROM instances;
+            DROP TABLE instances;
+            ALTER TABLE instances_n RENAME TO instances;
+            """)
 
 
 def _row_to_dict(r: sqlite3.Row | None) -> dict | None:

@@ -72,11 +72,11 @@
       <!-- Tambah instance -->
       <div class="rounded-2xl border border-white/10 bg-white/5 p-5">
         <h3 class="text-sm font-semibold flex items-center gap-2 mb-1"><i data-lucide="plus-circle" class="w-4 h-4 text-emerald-400"></i> Instance Baru</h3>
-        <p class="text-[11px] text-slate-500 mb-4">Buat A-record subdomain ke IP server dulu. SSL &amp; proses dibuat otomatis.</p>
+        <p class="text-[11px] text-slate-500 mb-4">Tipe <b>Biasa</b> langsung diakses via <b>IP:port</b> — domain boleh dikosongkan. Tipe <b>YouTube API</b> wajib subdomain (buat A-record ke IP server dulu; SSL otomatis).</p>
         <form id="form-create" class="space-y-2">
           <div class="flex flex-wrap gap-2">
             <input name="name" required placeholder="nama (mis. tv2)" pattern="[a-z0-9][a-z0-9-]{1,29}" class="w-44 rounded-lg bg-slate-900 border border-white/10 px-3 py-2 text-sm outline-none focus:border-emerald-500/60" />
-            <input name="domain" id="create-domain" required placeholder="tv2.example.com" class="flex-1 min-w-[220px] rounded-lg bg-slate-900 border border-white/10 px-3 py-2 text-sm outline-none focus:border-emerald-500/60" />
+            <input name="domain" id="create-domain" placeholder="subdomain (kosongkan = via IP:port)" class="flex-1 min-w-[220px] rounded-lg bg-slate-900 border border-white/10 px-3 py-2 text-sm outline-none focus:border-emerald-500/60" />
             <select name="instance_type" id="create-type" class="rounded-lg bg-slate-900 border border-white/10 px-3 py-2 text-sm outline-none focus:border-emerald-500/60">
               <option value="biasa">Biasa (stream key)</option>
               <option value="yt">YouTube API</option>

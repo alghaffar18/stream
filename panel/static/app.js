@@ -106,7 +106,7 @@ async function loadInstances() {
           <span class="px-1.5 py-0.5 rounded border text-[10px] font-medium ${r.instance_type === 'yt' ? 'bg-rose-500/15 text-rose-300 border-rose-500/30' : 'bg-slate-500/15 text-slate-400 border-slate-500/30'}">${r.instance_type === 'yt' ? 'YT API' : 'biasa'}</span>
           <a href="${r.url}" target="_blank" class="text-slate-500 hover:text-sky-400" title="Buka ${r.url}"><i data-lucide="external-link" class="w-3.5 h-3.5"></i></a>
         </div>
-        <div class="text-[11px] text-slate-500 font-mono">${r.domain} · :${r.port} · up ${up} · ${fmtMem(r.pm2 && r.pm2.memory)}</div>
+        <div class="text-[11px] text-slate-500 font-mono">${r.domain || 'IP:port'} · :${r.port} · up ${up} · ${fmtMem(r.pm2 && r.pm2.memory)}</div>
         ${r.redirect_uri ? `<div class="text-[11px] text-slate-500 font-mono mt-0.5" title="Daftarkan sebagai Authorized redirect URI di Google Cloud Console">redirect: <span class="text-rose-300/80 select-all">${r.redirect_uri}</span></div>` : ''}
       </td>
       <td class="px-3 py-3">${statusPill(r.pm2 && r.pm2.status)}</td>
@@ -129,11 +129,12 @@ async function loadInstances() {
     </tr>`;
   }).join("");
   lucide.createIcons();
-  // DNS check per baris (async, best-effort)
+  // DNS check per baris (async, best-effort) — instance tanpa domain dilewati.
   rows.forEach(async (r) => {
+    const cell = tb.querySelector(`[data-dns="${r.id}"]`);
+    if (!r.domain) { if (cell) cell.innerHTML = '<span class="text-[11px] text-slate-600">via IP</span>'; return; }
     try {
       const d = await api("/dns-check?domain=" + encodeURIComponent(r.domain));
-      const cell = tb.querySelector(`[data-dns="${r.id}"]`);
       if (cell) cell.innerHTML = dnsPill(d);
     } catch (e) {}
   });
@@ -170,7 +171,7 @@ window.delInstance = async (id, name) => {
 };
 
 window.editDomain = async (id, old) => {
-  const d = prompt("Domain baru untuk instance ini:", old);
+  const d = prompt("Domain baru untuk instance ini (kosongkan = akses via IP:port):", old);
   if (!d || d === old) return;
   const row = (await api("/instances")).instances.find((r) => r.id === id);
   try {
@@ -239,6 +240,7 @@ $("#form-panel-domain").addEventListener("submit", async (e) => {
 function syncCreateYt() {
   const isYt = $("#create-type").value === "yt";
   $("#create-yt").classList.toggle("hidden", !isYt);
+  $("#create-domain").required = isYt;
   $("#create-redir").textContent =
     "https://" + ($("#create-domain").value.trim() || "SUBDOMAIN") + "/api/youtube/oauth/callback";
 }
@@ -249,7 +251,11 @@ $("#form-create").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
   const itype = f.get("instance_type") || "biasa";
-  const payload = { name: f.get("name"), domain: f.get("domain"), instance_type: itype };
+  const payload = { name: f.get("name"), domain: (f.get("domain") || "").trim(), instance_type: itype };
+  if (itype === "yt" && !payload.domain) {
+    toast("Instance YouTube API wajib subdomain.", false);
+    return;
+  }
   if (itype === "yt") {
     payload.yt_client_id = (f.get("yt_client_id") || "").trim();
     payload.yt_client_secret = (f.get("yt_client_secret") || "").trim();
@@ -260,7 +266,7 @@ $("#form-create").addEventListener("submit", async (e) => {
     const r = await api("/instances", { method: "POST", body: JSON.stringify(payload) });
     let msg = `Instance ${r.instance.name} dibuat di port ${r.instance.port}.`;
     if (!r.caddy_ok) msg += " ⚠ " + (r.caddy_msg || "Caddy gagal.");
-    else if (!r.dns.match) msg += " DNS belum mengarah ke server — SSL terbit otomatis setelah DNS benar.";
+    else if (r.dns && !r.dns.match) msg += " DNS belum mengarah ke server — SSL terbit otomatis setelah DNS benar.";
     toast(msg, r.caddy_ok);
     if (itype === "yt") alert("Daftarkan Authorized redirect URI ini di Google Cloud Console → Credentials → OAuth client:\n\n" + r.instance.redirect_uri);
     e.target.reset();

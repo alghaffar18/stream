@@ -4,6 +4,7 @@ import re
 import shutil
 import socket
 import subprocess
+import time
 from pathlib import Path
 
 import requests
@@ -79,19 +80,22 @@ def _write_ecosystem(name: str, domain: str, port: int,
                      inst: dict | None = None) -> Path:
     """File konfigurasi PM2 per instance — env dibekukan di sini supaya
     restart/pm2 resurrect selalu memakai data dir & domain yang benar.
-    `inst` = baris instance (tipe + kredensial YT); bila None dibaca dari DB."""
+    `inst` = baris instance (tipe + kredensial YT); bila None dibaca dari DB.
+    Tanpa domain (instance "biasa" via IP:port) -> bind 0.0.0.0; dengan domain
+    -> bind 127.0.0.1 karena akses lewat reverse-proxy Caddy."""
     data_dir = config.INSTANCES_DIR / name / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
     if inst is None:
         inst = db.find_instance(name=name) or {}
     yt_on = (inst.get("instance_type") or "biasa") == "yt"
+    host = "127.0.0.1" if domain else "0.0.0.0"
     eco = _ecosystem_file(name)
     eco.write_text(f"""// Auto-generated oleh Streambos Panel — jangan edit manual.
 module.exports = {{
   apps: [{{
     name: {json.dumps(pm2_name(name))},
     script: {json.dumps(config.UVICORN_BIN)},
-    args: 'app.main:app --host 127.0.0.1 --port {port}',
+    args: 'app.main:app --host {host} --port {port}',
     interpreter: 'none',
     cwd: {json.dumps(str(config.BASE_DIR))},
     autorestart: true,
@@ -103,7 +107,7 @@ module.exports = {{
     env: {{
       PYTHONUNBUFFERED: '1',
       STREAMBOS_DATA_DIR: {json.dumps(str(data_dir))},
-      PUBLIC_URL: 'https://{domain}',
+      PUBLIC_URL: {json.dumps(f"https://{domain}" if domain else "")},
       YOUTUBE_API_ENABLED: '{"1" if yt_on else "0"}',
       YOUTUBE_CLIENT_ID: {json.dumps((inst.get("yt_client_id") or "") if yt_on else "")},
       YOUTUBE_CLIENT_SECRET: {json.dumps((inst.get("yt_client_secret") or "") if yt_on else "")},
@@ -301,6 +305,18 @@ def public_ip() -> str:
         return r.text.strip() if r.ok else ""
     except Exception:
         return ""
+
+
+_ip_cache = {"ip": "", "at": 0.0}
+
+
+def public_ip_cached() -> str:
+    """IP publik dengan cache 5 menit — dipakai untuk URL instance tanpa domain."""
+    now = time.time()
+    if not _ip_cache["ip"] or now - _ip_cache["at"] > 300:
+        _ip_cache["ip"] = public_ip()
+        _ip_cache["at"] = now
+    return _ip_cache["ip"]
 
 
 def dns_check(domain: str) -> dict:

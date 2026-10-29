@@ -27,7 +27,7 @@ class LoginIn(BaseModel):
 
 class InstanceIn(BaseModel):
     name: str = Field(min_length=2, max_length=30)
-    domain: str = Field(min_length=4, max_length=253)
+    domain: str | None = None             # kosong = akses via IP:port (biasa)
     instance_type: str | None = None      # 'biasa' | 'yt' (None = jangan ubah)
     yt_client_id: str | None = None
     yt_client_secret: str | None = None
@@ -49,24 +49,27 @@ def _instance_dict(row: dict, statuses: dict, dns: bool = False) -> dict:
     pm2name = provision.pm2_name(row["name"])
     st = statuses.get(pm2name) or {}
     itype = row.get("instance_type") or "biasa"
+    domain = row.get("domain") or ""
+    url = (f"https://{domain}" if domain
+           else f"http://{provision.public_ip_cached() or 'IP_SERVER'}:{row['port']}")
     out = {
         "id": row["id"],
         "name": row["name"],
-        "domain": row["domain"],
+        "domain": domain,
         "port": row["port"],
-        "url": f"https://{row['domain']}",
+        "url": url,
         "caddy_ok": bool(row["caddy_ok"]),
         "created_at": row["created_at"],
         "instance_type": itype,
         # client_id aman ditampilkan; secret tidak pernah dikirim ke UI.
         "yt_client_id": row.get("yt_client_id") or "",
         "has_yt_secret": bool((row.get("yt_client_secret") or "").strip()),
-        "redirect_uri": (f"https://{row['domain']}/api/youtube/oauth/callback"
-                         if itype == "yt" else ""),
+        "redirect_uri": (f"https://{domain}/api/youtube/oauth/callback"
+                         if itype == "yt" and domain else ""),
         "pm2": st,
     }
     if dns:
-        out["dns"] = provision.dns_check(row["domain"])
+        out["dns"] = provision.dns_check(domain) if domain else None
     return out
 
 
@@ -160,26 +163,30 @@ def list_instances(_=Depends(auth.require_admin)):
 @app.post("/api/instances")
 def create_instance(payload: InstanceIn, _=Depends(auth.require_admin)):
     name = payload.name.strip().lower()
-    domain = payload.domain.strip().lower()
+    domain = (payload.domain or "").strip().lower()
     if not provision.valid_name(name):
         raise HTTPException(400, "Nama instance: huruf kecil/angka/strip, 2-30 karakter.")
-    if not provision.valid_domain(domain):
-        raise HTTPException(400, "Domain tidak valid (mis. tv2.example.com).")
+    itype = (payload.instance_type or "biasa").strip().lower()
+    if itype not in ("biasa", "yt"):
+        raise HTTPException(400, "Tipe instance tidak dikenal (biasa / yt).")
+    if itype == "yt" and not domain:
+        raise HTTPException(400, "Instance YouTube API wajib subdomain — redirect "
+                                 "OAuth Google harus memakai HTTPS.")
+    if domain:
+        if not provision.valid_domain(domain):
+            raise HTTPException(400, "Domain tidak valid (mis. tv2.example.com).")
+        owner = _domain_owner(domain)
+        if owner:
+            raise HTTPException(409, f"Domain sudah dipakai oleh {owner}.")
+        if domain in provision.caddy_configured_domains():
+            raise HTTPException(409, "Domain sudah dipakai site lain di Caddyfile.")
     if db.find_instance(name=name):
         raise HTTPException(409, "Nama instance sudah dipakai.")
-    owner = _domain_owner(domain)
-    if owner:
-        raise HTTPException(409, f"Domain sudah dipakai oleh {owner}.")
-    if domain in provision.caddy_configured_domains():
-        raise HTTPException(409, "Domain sudah dipakai site lain di Caddyfile.")
     if not provision.pm2_available():
         raise HTTPException(500, "PM2 tidak ditemukan di server.")
     if not provision.uvicorn_available():
         raise HTTPException(500, ".venv/uvicorn belum ada — jalankan deploy.sh dulu.")
 
-    itype = (payload.instance_type or "biasa").strip().lower()
-    if itype not in ("biasa", "yt"):
-        raise HTTPException(400, "Tipe instance tidak dikenal (biasa / yt).")
     cid = (payload.yt_client_id or "").strip()
     csec = (payload.yt_client_secret or "").strip()
     if itype == "yt" and (not cid or not csec):
@@ -193,10 +200,12 @@ def create_instance(payload: InstanceIn, _=Depends(auth.require_admin)):
     if not ok:
         raise HTTPException(500, f"PM2 gagal menjalankan instance: {out[:300]}")
 
-    caddy_ok, caddy_msg = (False, "Caddy belum terpasang — domain belum aktif.")
-    if provision.caddy_available():
-        caddy_ok, caddy_msg = provision.write_site(name, domain, port)
-    inst_id = db.add_instance(name, domain, port, caddy_ok, itype, cid, csec)
+    caddy_ok, caddy_msg = (False, "Tanpa domain — akses via IP:port.")
+    if domain:
+        caddy_ok, caddy_msg = (False, "Caddy belum terpasang — domain belum aktif.")
+        if provision.caddy_available():
+            caddy_ok, caddy_msg = provision.write_site(name, domain, port)
+    inst_id = db.add_instance(name, domain or None, port, caddy_ok, itype, cid, csec)
 
     row = db.get_instance(inst_id)
     return {
@@ -240,14 +249,15 @@ def update_domain(inst_id: int, payload: InstanceIn, _=Depends(auth.require_admi
     if not row:
         raise HTTPException(404, "Instance tidak ditemukan.")
     name = row["name"]
-    domain = payload.domain.strip().lower()
+    domain = (payload.domain or "").strip().lower()
     if name != payload.name.strip().lower():
         raise HTTPException(400, "Nama instance tidak bisa diganti.")
-    if not provision.valid_domain(domain):
+    if domain and not provision.valid_domain(domain):
         raise HTTPException(400, "Domain tidak valid.")
-    owner = _domain_owner(domain)
-    if owner and owner != f"instance:{name}":
-        raise HTTPException(409, f"Domain sudah dipakai oleh {owner}.")
+    if domain:
+        owner = _domain_owner(domain)
+        if owner and owner != f"instance:{name}":
+            raise HTTPException(409, f"Domain sudah dipakai oleh {owner}.")
 
     fields: dict = {}
     if payload.instance_type is not None:
@@ -260,26 +270,33 @@ def update_domain(inst_id: int, payload: InstanceIn, _=Depends(auth.require_admi
     if payload.yt_client_secret is not None and payload.yt_client_secret.strip():
         fields["yt_client_secret"] = payload.yt_client_secret.strip()
 
-    # Bila hasil akhir tipe='yt', kredensial efektif wajib lengkap.
+    # Bila hasil akhir tipe='yt', domain + kredensial efektif wajib lengkap.
     new_type = fields.get("instance_type", row.get("instance_type") or "biasa")
     eff_cid = fields.get("yt_client_id", row.get("yt_client_id") or "")
     eff_sec = fields.get("yt_client_secret", row.get("yt_client_secret") or "")
+    if new_type == "yt" and not domain:
+        raise HTTPException(400, "Tipe YouTube API wajib subdomain (redirect OAuth HTTPS).")
     if new_type == "yt" and (not eff_cid or not eff_sec):
         raise HTTPException(400, "Tipe YouTube API wajib Client ID & Client Secret.")
 
+    old_domain = row.get("domain") or ""
     caddy_ok = row["caddy_ok"]
-    if domain != row["domain"] and provision.caddy_available():
-        caddy_ok, msg = provision.write_site(name, domain, row["port"])
-        if not caddy_ok:
-            raise HTTPException(500, f"Gagal update Caddy: {msg}")
-    fields["domain"] = domain
-    fields["caddy_ok"] = bool(caddy_ok)
+    if domain != old_domain and provision.caddy_available():
+        if old_domain:
+            provision.remove_site(name)
+        caddy_ok = False
+        if domain:
+            caddy_ok, msg = provision.write_site(name, domain, row["port"])
+            if not caddy_ok:
+                raise HTTPException(500, f"Gagal update Caddy: {msg}")
+    fields["domain"] = domain or None
+    fields["caddy_ok"] = bool(caddy_ok) if domain else False
     # Tulis DB dulu supaya ecosystem yang digenerate membawa env terbaru.
     db.update_instance(inst_id, **fields)
     ok, out = provision.pm2_restart(name, domain, row["port"])
     if not ok:
         raise HTTPException(500, f"Restart gagal: {out[:300]}")
-    return {"ok": True, "caddy_ok": bool(caddy_ok)}
+    return {"ok": True, "caddy_ok": bool(fields["caddy_ok"])}
 
 
 @app.delete("/api/instances/{inst_id}")
@@ -290,7 +307,7 @@ def delete_instance(inst_id: int, delete_data: bool = False,
         raise HTTPException(404, "Instance tidak ditemukan.")
     provision.pm2_action(provision.pm2_name(row["name"]), "delete")
     (config.ECO_DIR / f"{row['name']}.config.js").unlink(missing_ok=True)
-    if provision.caddy_available():
+    if row.get("domain") and provision.caddy_available():
         provision.remove_site(row["name"])
     if delete_data:
         shutil.rmtree(config.INSTANCES_DIR / row["name"], ignore_errors=True)
