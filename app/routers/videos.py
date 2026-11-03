@@ -54,6 +54,69 @@ def _media_type_for_ext(ext: str) -> str:
     return "audio" if (ext or "").lower() in config.AUDIO_EXT else "video"
 
 
+def _find_replace_target(db: Session, orig_name: str, ext: str):
+    """Cari media lama dengan nama file & ekstensi yang sama untuk diganti
+    isinya di tempat (in-place). Prioritas: media yang dipakai stream/playlist,
+    lalu yang terbaru. Mengembalikan kandidat (bisa berstatus non-ready —
+    caller yang memutuskan menolak) atau None bila tidak ada nama yang cocok."""
+    if not orig_name:
+        return None
+    low = orig_name.lower()
+    rows = (
+        db.query(models.Video)
+        .filter(models.Video.ext == ext)
+        .filter(
+            (func.lower(models.Video.original_name) == low)
+            | (func.lower(models.Video.display_name) == low)
+        )
+        .order_by(models.Video.created_at.desc())
+        .all()
+    )
+    if not rows:
+        return None
+    ready = [v for v in rows if v.status == "ready" and v.filename]
+    if not ready:
+        return rows[0]  # semua kandidat sibuk/rusak -> caller balas 409
+    used_ids = {
+        r[0]
+        for r in db.query(models.Stream.video_id)
+        .filter(models.Stream.video_id.isnot(None))
+        .all()
+    }
+    used_ids |= {r[0] for r in db.query(models.PlaylistItem.video_id).all()}
+    ready.sort(key=lambda v: v.id not in used_ids)  # stabil: tetap desc per grup
+    return ready[0]
+
+
+async def _save_upload(file: UploadFile, dest: str) -> int:
+    """Tulis body upload ke `dest` per 1MB. Return ukuran (byte)."""
+    size = 0
+    try:
+        with open(dest, "wb") as out:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                out.write(chunk)
+    except OSError as exc:
+        # Hapus file parsial supaya tidak menyisakan sampah (memperparah disk penuh).
+        try:
+            if os.path.exists(dest):
+                os.remove(dest)
+        except OSError:
+            pass
+        if exc.errno == errno.ENOSPC:
+            raise HTTPException(
+                status_code=507,
+                detail="Penyimpanan penuh. Hapus beberapa media lama, lalu unggah lagi.",
+            )
+        raise HTTPException(status_code=500, detail=f"Gagal menyimpan file: {exc}")
+    finally:
+        await file.close()
+    return size
+
+
 def _apply_probe(db: Session, video: models.Video, path: str):
     info = probe_video(path)
     video.duration = info["duration"]
@@ -204,7 +267,27 @@ def _gdrive_worker(video_id: int, url: str):
 @router.get("")
 def list_videos(db: Session = Depends(get_db), user=Depends(security.get_current_user)):
     items = db.query(models.Video).order_by(models.Video.created_at.desc()).all()
-    return [serialize_video(v) for v in items]
+    # Pemakaian media: stream bersumber video langsung (bukan anchor playlist)
+    # + keanggotaan playlist. Dipakai UI untuk badge "Dipakai" pada kartu media.
+    stream_use: dict[int, list[str]] = {}
+    for s in db.query(models.Stream).filter(models.Stream.source_type != "playlist").all():
+        if s.video_id:
+            stream_use.setdefault(s.video_id, []).append(s.title)
+    pl_use: dict[int, list[str]] = {}
+    for vid, name in (
+        db.query(models.PlaylistItem.video_id, models.Playlist.name)
+        .join(models.Playlist, models.Playlist.id == models.PlaylistItem.playlist_id)
+        .all()
+    ):
+        if name not in pl_use.setdefault(vid, []):
+            pl_use[vid].append(name)
+    out = []
+    for v in items:
+        d = serialize_video(v)
+        d["used_streams"] = stream_use.get(v.id, [])
+        d["used_playlists"] = pl_use.get(v.id, [])
+        out.append(d)
+    return out
 
 
 @router.post("/upload")
@@ -219,36 +302,41 @@ async def upload_video(
             status_code=400,
             detail=f"Ekstensi '{ext or '?'}' tidak didukung. Gunakan: {', '.join(sorted(config.ALLOWED_EXT))}",
         )
+    orig_name = os.path.basename(file.filename or "")
+
+    # Upload dengan nama file yang sama -> GANTI isi media lama di tempat.
+    # Ditulis ke file sementara lalu os.replace() atomik, jadi ffmpeg yang
+    # sedang me-loop file lama terus membaca inode lama: stream tidak putus.
+    existing = _find_replace_target(db, orig_name, ext)
+    if existing is not None:
+        if existing.status != "ready" or not existing.filename:
+            raise HTTPException(
+                status_code=409,
+                detail=f'"{existing.display_name}" masih diproses. '
+                "Tunggu selesai lalu unggah ulang untuk mengganti isinya.",
+            )
+        fd, tmp = tempfile.mkstemp(dir=str(config.VIDEO_DIR), prefix=".up_", suffix=ext)
+        os.close(fd)
+        size = await _save_upload(file, tmp)
+        os.replace(tmp, os.path.join(str(config.VIDEO_DIR), existing.filename))
+        existing.size = size
+        existing.status = "processing"
+        existing.progress = 100
+        existing.error = ""
+        db.commit()
+        db.refresh(existing)
+        threading.Thread(target=_post_process, args=(existing.id,), daemon=True).start()
+        out = serialize_video(existing)
+        out["replaced"] = True
+        return out
+
     file_uid = uuid4().hex[:12]
-    base = slugify(os.path.splitext(os.path.basename(file.filename))[0])
+    base = slugify(os.path.splitext(orig_name)[0])
     stored = f"{file_uid}__{base}{ext}"
     dest = os.path.join(str(config.VIDEO_DIR), stored)
 
     # Tanpa batas ukuran upload (streaming langsung ke disk per 1MB).
-    size = 0
-    try:
-        with open(dest, "wb") as out:
-            while True:
-                chunk = await file.read(1024 * 1024)
-                if not chunk:
-                    break
-                size += len(chunk)
-                out.write(chunk)
-    except OSError as exc:
-        # Hapus file parsial supaya tidak menyisakan sampah (memperparah disk penuh).
-        try:
-            if os.path.exists(dest):
-                os.remove(dest)
-        except OSError:
-            pass
-        if exc.errno == errno.ENOSPC:
-            raise HTTPException(
-                status_code=507,
-                detail="Penyimpanan penuh. Hapus beberapa media lama, lalu unggah lagi.",
-            )
-        raise HTTPException(status_code=500, detail=f"Gagal menyimpan file: {exc}")
-    finally:
-        await file.close()
+    size = await _save_upload(file, dest)
 
     video = models.Video(
         file_uid=file_uid,

@@ -402,8 +402,11 @@ class StreamManager:
                         stream.status = "scheduled"
                     else:
                         stream.status = reason
-                    if reason in ("stopped", "completed"):
-                        stream.error = ""  # kartu kembali bersih setelah stop normal
+                    if reason in ("stopped", "completed", "running"):
+                        # Kartu kembali bersih setelah stop normal — termasuk
+                        # reason 'running' (app shutdown): tanpa ini, pesan
+                        # restart yang tadinya sesaat bisa membeku di DB.
+                        stream.error = ""
                 stream.pid = None
                 stream.stopped_at = datetime.utcnow()
                 db.commit()

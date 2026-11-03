@@ -58,6 +58,7 @@ def serialize_stream(s: models.Stream) -> dict:
         "youtube_account_id": s.youtube_account_id,
         "yt_stream_id": s.yt_stream_id or "",
         "yt_template_id": s.yt_template_id or "",
+        "yt_broadcast_id": s.yt_broadcast_id or "",
         "extend_count": s.extend_count or 0,
         "last_viewers": s.last_viewers,
         "yt_video_id": s.yt_video_id,
@@ -116,6 +117,24 @@ def _require_ready_video(db: Session, video_id: int) -> models.Video:
     return video
 
 
+def _require_streamable_video(db: Session, video_id: int) -> models.Video:
+    """Versi ketat untuk PEMILIHAN sumber (create/update).
+
+    Dipakai hanya di _resolve_source — stream lama yang sudah terlanjur memakai
+    video tanpa audio tetap bisa di-start (tidak diputus retroaktif).
+    """
+    video = _require_ready_video(db, video_id)
+    if (video.media_type or "video") == "audio":
+        raise HTTPException(400, "File musik tidak bisa jadi sumber video — pakai playlist.")
+    if not (video.audio_codec or "").strip():
+        raise HTTPException(
+            400,
+            "Video tidak punya trek audio — tidak bisa jadi stream langsung. "
+            "Masukkan ke playlist (digabung musik) sebagai gantinya.",
+        )
+    return video
+
+
 def _require_ready_playlist(db: Session, playlist_id: int) -> models.Playlist:
     playlist = db.get(models.Playlist, playlist_id)
     if not playlist:
@@ -143,7 +162,7 @@ def _resolve_source(db: Session, source_type: str, video_id, playlist_id) -> tup
     # source video
     if not video_id:
         raise HTTPException(400, "Pilih video untuk sumber video.")
-    _require_ready_video(db, video_id)
+    _require_streamable_video(db, video_id)
     return "video", video_id, None
 
 
@@ -438,13 +457,14 @@ def update_stream(
 
 
 @router.delete("/{stream_id}")
-def delete_stream(stream_id: int, db: Session = Depends(get_db), user=Depends(security.get_current_user)):
+def delete_stream(stream_id: int, keep_broadcast: bool = False,
+                  db: Session = Depends(get_db), user=Depends(security.get_current_user)):
     s = db.get(models.Stream, stream_id)
     if not s:
         raise HTTPException(404, "Stream tidak ditemukan.")
     scheduler.cancel_jobs(stream_id)
     manager.stop(stream_id, reason="stopped")
-    if s.yt_broadcast_id:
+    if s.yt_broadcast_id and not keep_broadcast:
         # Bersihkan broadcast YouTube: hapus bila masih pending, akhiri bila live.
         acct = (youtube_api.get_account(db, s.youtube_account_id)
                 if s.youtube_account_id else

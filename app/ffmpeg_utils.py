@@ -2,10 +2,33 @@
 re-stream tanpa re-encode (-c copy)."""
 import json
 import os
+import re
 import subprocess
 from typing import List
 
 from . import config
+
+
+def _audio_is_silent(path: str, sample_seconds: int = 120) -> bool:
+    """True jika track audio ada tapi praktis hening (dummy/diam).
+
+    Sampel awal audio; max_volume di bawah -75 dB dianggap tanpa audio nyata.
+    File tanpa stream audio tidak dianggap silent di sini (caller cek stream dulu).
+    """
+    try:
+        out = subprocess.run(
+            [
+                config.FFMPEG_BIN, "-hide_banner", "-nostats",
+                "-i", path, "-t", str(sample_seconds), "-vn",
+                "-af", "volumedetect", "-f", "null", "-",
+            ],
+            capture_output=True, text=True, timeout=180,
+            stdin=subprocess.DEVNULL,
+        )
+        m = re.search(r"max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB", out.stderr or "")
+        return bool(m) and float(m.group(1)) <= -75.0
+    except Exception:
+        return False
 
 
 def probe_video(path: str) -> dict:
@@ -40,6 +63,10 @@ def probe_video(path: str) -> dict:
                 info["height"] = int(s.get("height", 0) or 0)
             elif ctype == "audio" and not info["audio_codec"]:
                 info["audio_codec"] = s.get("codec_name", "")
+        # Track audio yang ada tapi hening total (dummy) dianggap tanpa audio —
+        # video seperti ini tidak bisa jadi sumber stream langsung.
+        if info["audio_codec"] and _audio_is_silent(path):
+            info["audio_codec"] = ""
     except Exception:
         pass
     return info

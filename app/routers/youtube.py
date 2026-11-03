@@ -160,10 +160,17 @@ def list_broadcasts(account_id: int = 0, db: Session = Depends(get_db),
     # Tandai siaran yang sudah dipakai sebagai setelan stream Streambos lain.
     usage = {s.yt_template_id: (s.id, s.title)
              for s in db.query(models.Stream).all() if s.yt_template_id}
+    # Ingest (stream key) yang sudah diikat stream lain — dicek lewat
+    # boundStreamId tiap siaran agar key duplikat bisa disaring di UI.
+    key_usage = {s.yt_stream_id: (s.id, s.title)
+                 for s in db.query(models.Stream).all() if s.yt_stream_id}
     for it in items:
         sid, title = usage.get(it["id"], (0, ""))
         it["in_use_by"] = title
         it["in_use_stream_id"] = sid
+        ksid, ktitle = key_usage.get(it.get("stream_id") or "", (0, ""))
+        it["key_in_use_by"] = ktitle
+        it["key_in_use_stream_id"] = ksid
     return items
 
 

@@ -224,10 +224,11 @@ function modalHeader(title, subtitle) {
     </div>`;
 }
 
-function confirmModal(title, message, onConfirm, { danger = true, confirmText = 'Hapus' } = {}) {
+function confirmModal(title, message, onConfirm, { danger = true, confirmText = 'Hapus', checkLabel = '', checkHint = '', checkDefault = false } = {}) {
   openModal(`${modalHeader(title)}
     <div class="p-5">
       <p class="text-sm text-slate-300">${escapeHtml(message)}</p>
+      ${checkLabel ? `<label class="flex items-start gap-2 mt-4 text-sm text-slate-300 select-none cursor-pointer"><input id="confirm-check" type="checkbox" class="w-4 h-4 mt-0.5 accent-rose-500" ${checkDefault ? 'checked' : ''}> <span>${escapeHtml(checkLabel)}${checkHint ? `<span class="block text-xs text-slate-500 mt-0.5">${escapeHtml(checkHint)}</span>` : ''}</span></label>` : ''}
       <div class="flex justify-end gap-2 mt-6">
         <button class="btn-ghost" data-close="1">Batal</button>
         <button id="confirm-ok" class="${danger ? 'btn-danger' : 'btn-primary'}">${escapeHtml(confirmText)}</button>
@@ -235,7 +236,8 @@ function confirmModal(title, message, onConfirm, { danger = true, confirmText = 
     </div>`, { size: 'max-w-md' });
   $('#confirm-ok').addEventListener('click', async () => {
     $('#confirm-ok').disabled = true;
-    try { await onConfirm(); closeModal(); }
+    const chk = checkLabel ? $('#confirm-check').checked : undefined;
+    try { await onConfirm(chk); closeModal(); }
     catch (e) { toast(e.message, 'error'); $('#confirm-ok').disabled = false; }
   });
 }
@@ -745,7 +747,7 @@ function renderStreamCard(s) {
       <span class="badge ${st.cls} shrink-0">${dot} ${escapeHtml(st.label)}</span>
     </div>
 
-    ${(sourceBadge || s.error) ? `<div class="flex flex-wrap items-center gap-1.5 mt-2">${sourceBadge}${s.error ? `<span class="text-[11px] text-rose-300/90 flex items-start gap-1 w-full"><i data-lucide="alert-circle" class="w-3.5 h-3.5 mt-px shrink-0"></i> ${escapeHtml(s.error)}</span>` : ''}</div>` : ''}
+    ${(sourceBadge || (s.error && (s.live || s.reconnecting || s.status === 'error' || s.status === 'running'))) ? `<div class="flex flex-wrap items-center gap-1.5 mt-2">${sourceBadge}${s.error && (s.live || s.reconnecting || s.status === 'error' || s.status === 'running') ? `<span class="text-[11px] text-rose-300/90 flex items-start gap-1 w-full"><i data-lucide="alert-circle" class="w-3.5 h-3.5 mt-px shrink-0"></i> ${escapeHtml(s.error)}</span>` : ''}</div>` : ''}
 
     <div class="grid grid-cols-2 gap-2 mt-3 text-center">
       <div class="rounded-lg bg-white/5 py-2">
@@ -912,6 +914,9 @@ function renderVideoCard(v) {
   const sourceBadge = v.source === 'gdrive'
     ? '<span class="badge bg-sky-500/15 text-sky-300"><i data-lucide="hard-drive" class="w-3 h-3"></i> Drive</span>'
     : '<span class="badge bg-white/10 text-slate-300"><i data-lucide="upload" class="w-3 h-3"></i> Upload</span>';
+  const noAudioBadge = !isAudio && !(v.audio_codec || '')
+    ? '<span class="badge bg-rose-500/15 text-rose-300" title="Tidak ada trek audio — hanya bisa dipakai lewat playlist"><i data-lucide="volume-x" class="w-3 h-3"></i> Tanpa audio</span>'
+    : '';
   const typeBadge = isAudio
     ? '<span class="badge bg-violet-500/15 text-violet-300"><i data-lucide="music" class="w-3 h-3"></i> Musik</span>'
     : '<span class="badge bg-white/10 text-slate-300"><i data-lucide="film" class="w-3 h-3"></i> Video</span>';
@@ -927,10 +932,18 @@ function renderVideoCard(v) {
   const codecOk = v.copy_compatible;
   const codecChip = (ready && !isAudio) ? `<span class="badge ${codecOk ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'}" title="Codec video/audio">
       <i data-lucide="${codecOk ? 'badge-check' : 'alert-triangle'}" class="w-3 h-3"></i> ${escapeHtml((v.video_codec || '?') + '/' + (v.audio_codec || '?'))}</span>` : '';
-  // Audio tidak bisa jadi stream tunggal — hanya lewat playlist.
+  const usedList = [
+    ...(v.used_streams || []).map((t) => 'Stream \u2018' + t + '\u2019'),
+    ...(v.used_playlists || []).map((t) => 'Playlist \u2018' + t + '\u2019'),
+  ];
+  const useBadge = usedList.length
+    ? `<span class="badge bg-sky-500/15 text-sky-300" title="Sudah dipakai oleh: ${escapeHtml(usedList.join(' \u00b7 '))}"><i data-lucide="link" class="w-3 h-3"></i> Dipakai</span>`
+    : '';
+  // Audio & video tanpa trek audio tidak bisa jadi stream tunggal — hanya lewat playlist.
+  const noAudio = !isAudio && !(v.audio_codec || '');
   const primaryAction = needRename
     ? `<button class="btn-soft flex-1 justify-center text-xs" data-action="video-rename" data-id="${v.id}"><i data-lucide="pencil" class="w-3.5 h-3.5"></i> Ganti Nama</button>`
-    : (isAudio
+    : (isAudio || noAudio
         ? `<button class="btn-soft flex-1 justify-center text-xs" data-action="video-addplaylist" data-id="${v.id}" ${ready ? '' : 'disabled'}><i data-lucide="list-plus" class="w-3.5 h-3.5"></i> Ke Playlist</button>`
         : `<button class="btn-soft flex-1 justify-center text-xs" data-action="video-stream" data-id="${v.id}" ${ready ? '' : 'disabled'}><i data-lucide="signal" class="w-3.5 h-3.5"></i> Stream</button>`);
 
@@ -939,14 +952,14 @@ function renderVideoCard(v) {
     <div class="relative aspect-video bg-slate-900">
       ${thumb}
       ${videoStatusOverlay(v)}
-      <div class="absolute top-2 left-2 flex gap-1.5">${typeBadge}</div>
+      <div class="absolute top-2 left-2 flex gap-1.5">${typeBadge}${noAudioBadge}</div>
       <div class="absolute top-2 right-2 flex gap-1.5">${needRename ? renameBadge : sourceBadge}</div>
       ${ready && v.duration ? `<span class="absolute bottom-2 right-2 text-[10px] bg-black/60 px-1.5 py-0.5 rounded">${fmtDuration(v.duration)}</span>` : ''}
     </div>
     <div class="p-3 flex flex-col flex-1">
       <p class="font-medium text-sm line-clamp-1" title="${escapeHtml(v.display_name)}">${escapeHtml(v.display_name)}</p>
       <p class="text-[11px] text-slate-500 mt-1 line-clamp-1">${meta}</p>
-      <div class="flex flex-wrap gap-1.5 mt-2">${codecChip}</div>
+      <div class="flex flex-wrap gap-1.5 mt-2">${codecChip}${useBadge}</div>
       <div class="flex items-center gap-1.5 mt-3 pt-2 border-t border-white/5">
         ${primaryAction}
         ${!needRename && ready ? `<button class="btn-icon" title="Ganti nama" data-action="video-rename" data-id="${v.id}"><i data-lucide="pencil" class="w-4 h-4"></i></button>` : ''}
@@ -1025,14 +1038,20 @@ async function handleAction(action, id) {
       case 'stream-logs':
         openLogsModal(stream);
         break;
-      case 'stream-delete':
-        confirmModal('Hapus Stream', `Hapus stream "${stream ? stream.title : ''}"? Tindakan ini permanen.`, async () => {
-          await api(`/streams/${id}`, { method: 'DELETE' });
+      case 'stream-delete': {
+        const hasBc = stream && (stream.yt_broadcast_id || stream.yt_auto);
+        confirmModal('Hapus Stream', `Hapus stream "${stream ? stream.title : ''}"? Tindakan ini permanen.`, async (delBc) => {
+          await api(`/streams/${id}${delBc === false ? '?keep_broadcast=1' : ''}`, { method: 'DELETE' });
           toast('Stream dihapus.', 'info');
           state.ytBroadcasts = null;
           refreshData();
-        });
+        }, hasBc ? {
+          checkLabel: 'Hapus juga siaran "Mendatang" di YouTube',
+          checkHint: 'Hilangkan centang untuk menyimpan siaran — bisa dipakai ulang kartu lain (ganti konten tanpa setelan ulang).',
+          checkDefault: true,
+        } : {});
         break;
+      }
       case 'video-rename':
         openRenameModal(video);
         break;
@@ -1216,7 +1235,10 @@ function openRenameModal(video, enforced = false) {
 /* ----------------------------------------------------------------- stream modal */
 function openStreamModal(stream = null, presetVideo = null, presetPlaylist = null, prefill = null) {
   const isEdit = !!stream;
-  const readyVideos = state.videos.filter((v) => v.status === 'ready' && v.renamed && v.media_type !== 'audio');
+  // Video tanpa trek audio tidak ditawarkan sebagai sumber stream langsung —
+  // hanya bisa diputar lewat playlist (digabung musik). Dicek juga di backend.
+  const readyVideos = state.videos.filter((v) => v.status === 'ready' && v.renamed
+    && v.media_type !== 'audio' && v.audio_codec);
   const readyPlaylists = state.playlists.filter((p) => p.ready);
   if (!isEdit && !readyVideos.length && !readyPlaylists.length) {
     toast('Belum ada sumber siap. Upload video (lalu ganti nama) atau buat playlist.', 'warn');
@@ -1442,15 +1464,23 @@ function openStreamModal(stream = null, presetVideo = null, presetPlaylist = nul
       }
       const wanted = sel.value || curTpl;  // pertahankan pilihan saat refresh
       const opts = [];
+      const selfId = isEdit ? stream.id : 0;
       items.forEach((it) => {
+        // Stream key (ingest) sudah dipakai kartu lain -> sembunyikan supaya
+        // tidak terjadi key duplikat; kecuali pilihan tersimpan stream ini.
+        if (it.key_in_use_stream_id && it.key_in_use_stream_id !== selfId && it.id !== wanted) return;
         const d = it.time ? new Date(it.time).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
         const tag = (it.stream_name ? ` · ${it.stream_name}` : '') + (d ? ` · ${d}` : '');
-        const otherUse = it.in_use_by && it.in_use_stream_id !== (isEdit ? stream.id : 0)
+        const otherUse = it.in_use_by && it.in_use_stream_id !== selfId
           ? ` — setelan '${it.in_use_by}'` : '';
         opts.push(`<option value="${it.id}" data-privacy="${escapeHtml(it.privacy || '')}" ${it.id === wanted ? 'selected' : ''}>${escapeHtml(it.title || it.id)}${escapeHtml(tag)}${escapeHtml(otherUse)}</option>`);
       });
       if (wanted && !items.some((i) => i.id === wanted)) {
         opts.push(`<option value="${wanted}" selected>(setelan tersimpan — ${escapeHtml(wanted)})</option>`);
+      }
+      if (!opts.length) {
+        sel.innerHTML = '<option value="">(Semua stream key sudah dipakai kartu lain — buat key baru di YouTube Studio)</option>';
+        return;
       }
       sel.innerHTML = opts.join('');
       sel.dispatchEvent(new Event('change'));
