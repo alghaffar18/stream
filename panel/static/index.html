@@ -5,67 +5,132 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Streambos Panel</title>
   <link rel="icon" href="/favicon.ico" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
   <style>
-    ::-webkit-scrollbar{width:8px;height:8px}
-    ::-webkit-scrollbar-thumb{background:#334155;border-radius:8px}
-    ::-webkit-scrollbar-track{background:transparent}
-    .select-all{user-select:all}
+    * { font-family: 'Inter', system-ui, sans-serif; }
+    ::-webkit-scrollbar { width:8px; height:8px }
+    ::-webkit-scrollbar-thumb { background:#334155; border-radius:8px }
+    ::-webkit-scrollbar-track { background:transparent }
+    .select-all { user-select:all }
+    .card {
+      background: rgba(255,255,255,.035);
+      border: 1px solid rgba(255,255,255,.08);
+      border-radius: 1rem;
+      backdrop-filter: blur(12px);
+      transition: border-color .2s, transform .2s, box-shadow .2s;
+    }
+    .card:hover { border-color: rgba(255,255,255,.14) }
+    .card-lift:hover { transform: translateY(-2px); box-shadow: 0 12px 32px -12px rgba(0,0,0,.5) }
+    .input {
+      width:100%; background:rgba(2,6,23,.7); border:1px solid rgba(255,255,255,.1);
+      border-radius:.625rem; padding:.625rem .875rem; font-size:.875rem;
+      outline:none; transition:border-color .15s, box-shadow .15s;
+    }
+    .input:focus { border-color:rgba(56,189,248,.5); box-shadow:0 0 0 3px rgba(56,189,248,.12) }
+    .btn-primary {
+      display:inline-flex; align-items:center; justify-content:center; gap:.375rem;
+      border-radius:.625rem; padding:.625rem 1rem; font-size:.875rem; font-weight:600;
+      transition:all .15s; cursor:pointer;
+    }
+    .btn-primary:active { transform:scale(.98) }
+    .btn-emerald { background:linear-gradient(135deg,#10b981,#0d9488); box-shadow:0 4px 14px -4px rgba(16,185,129,.4) }
+    .btn-emerald:hover { box-shadow:0 6px 20px -4px rgba(16,185,129,.55); filter:brightness(1.08) }
+    .btn-sky { background:linear-gradient(135deg,#0ea5e9,#2563eb); box-shadow:0 4px 14px -4px rgba(14,165,233,.4) }
+    .btn-sky:hover { box-shadow:0 6px 20px -4px rgba(14,165,233,.55); filter:brightness(1.08) }
+    .btn-ghost {
+      display:inline-flex; align-items:center; justify-content:center; gap:.375rem;
+      border:1px solid rgba(255,255,255,.1); background:rgba(255,255,255,.04);
+      border-radius:.625rem; transition:all .15s;
+    }
+    .btn-ghost:hover { background:rgba(255,255,255,.09); border-color:rgba(255,255,255,.2) }
+    .icon-btn {
+      display:inline-flex; align-items:center; justify-content:center; width:2.25rem; height:2.25rem;
+      border-radius:.625rem; background:rgba(255,255,255,.05); color:#94a3b8; transition:all .15s;
+    }
+    .icon-btn:hover { background:rgba(255,255,255,.1); color:#e2e8f0 }
+    .icon-btn.danger:hover { background:rgba(244,63,94,.15); color:#fda4af }
+    .icon-btn.warn:hover { background:rgba(245,158,11,.15); color:#fcd34d }
+    .icon-btn.info:hover { background:rgba(56,189,248,.15); color:#7dd3fc }
+    .icon-btn.ok:hover { background:rgba(52,211,153,.15); color:#6ee7b7 }
+    .section-title {
+      display:flex; align-items:center; gap:.5rem; font-size:.8125rem; font-weight:600;
+    }
+    .section-sub { font-size:.6875rem; color:#64748b; margin-top:.125rem }
+    .dot-pulse { position:relative }
+    .dot-pulse::after {
+      content:''; position:absolute; inset:-3px; border-radius:9999px;
+      border:1.5px solid currentColor; opacity:.5; animation:pulse-ring 2s ease-out infinite;
+    }
+    @keyframes pulse-ring { 0%{transform:scale(.6);opacity:.6} 100%{transform:scale(1.6);opacity:0} }
+    .fade-in { animation:fadeUp .35s ease both }
+    @keyframes fadeUp { from{opacity:0;transform:translateY(6px)} to{opacity:1;transform:none} }
+    .stat-bar { height:3px; border-radius:9999px; background:rgba(255,255,255,.07); overflow:hidden; margin-top:.375rem }
+    .stat-bar > div { height:100%; border-radius:9999px; transition:width .6s ease }
+    .chip {
+      display:inline-flex; align-items:center; gap:.25rem; padding:.25rem .625rem;
+      border-radius:9999px; border:1px solid; font-size:.625rem; font-weight:500;
+      transition:all .15s;
+    }
   </style>
 </head>
-<body class="min-h-screen bg-slate-950 text-slate-100 antialiased">
+<body class="min-h-screen bg-[#070b14] text-slate-100 antialiased">
   <!-- dekorasi latar -->
   <div class="fixed inset-0 -z-10 overflow-hidden">
-    <div class="absolute -top-40 -left-40 w-[500px] h-[500px] rounded-full bg-rose-600/10 blur-3xl"></div>
-    <div class="absolute -bottom-40 -right-40 w-[500px] h-[500px] rounded-full bg-sky-600/10 blur-3xl"></div>
+    <div class="absolute -top-40 -left-40 w-[540px] h-[540px] rounded-full bg-rose-600/[.08] blur-3xl"></div>
+    <div class="absolute -bottom-48 -right-40 w-[540px] h-[540px] rounded-full bg-sky-600/[.08] blur-3xl"></div>
+    <div class="absolute top-1/3 left-1/2 w-[400px] h-[400px] rounded-full bg-violet-600/[.05] blur-3xl"></div>
   </div>
 
   <div class="max-w-5xl mx-auto px-4 py-8">
 
     <!-- Header -->
-    <header class="flex items-center justify-between mb-8">
-      <div class="flex items-center gap-3">
-        <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-rose-500 to-orange-500 flex items-center justify-center shadow-lg shadow-rose-500/20">
+    <header class="flex items-center justify-between mb-8 fade-in">
+      <div class="flex items-center gap-3.5">
+        <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-rose-500 to-orange-500 flex items-center justify-center shadow-lg shadow-rose-500/25 ring-1 ring-white/10">
           <i data-lucide="radio-tower" class="w-5 h-5 text-white"></i>
         </div>
         <div>
-          <h1 class="font-bold text-lg leading-tight">Streambos Panel</h1>
+          <h1 class="font-bold text-lg leading-tight tracking-tight">Streambos Panel</h1>
           <p class="text-[11px] text-slate-500">Kelola semua instance streaming dari satu tempat</p>
         </div>
       </div>
-      <button id="btn-logout" class="hidden text-xs px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 hover:border-rose-500/40 hover:text-rose-300 transition-colors flex items-center gap-1.5">
+      <button id="btn-logout" class="hidden btn-ghost text-xs px-3.5 py-2 items-center gap-1.5 text-slate-300">
         <i data-lucide="log-out" class="w-3.5 h-3.5"></i> Keluar
       </button>
     </header>
 
     <!-- ===== View: Setup admin (pertama kali) ===== -->
-    <section id="view-setup" class="hidden max-w-sm mx-auto mt-20">
-      <div class="rounded-2xl border border-white/10 bg-white/5 p-6 backdrop-blur">
-        <div class="w-12 h-12 rounded-xl bg-emerald-500/15 grid place-items-center mb-4">
+    <section id="view-setup" class="hidden max-w-sm mx-auto mt-24 fade-in">
+      <div class="card p-7">
+        <div class="w-12 h-12 rounded-xl bg-emerald-500/15 grid place-items-center mb-4 ring-1 ring-emerald-500/20">
           <i data-lucide="shield-check" class="w-6 h-6 text-emerald-400"></i>
         </div>
-        <h2 class="font-semibold mb-1">Buat Akun Admin</h2>
-        <p class="text-xs text-slate-400 mb-5">Hanya bisa dibuat sekali — untuk masuk panel.</p>
+        <h2 class="font-semibold text-lg tracking-tight mb-1">Buat Akun Admin</h2>
+        <p class="text-xs text-slate-400 mb-6">Hanya bisa dibuat sekali — untuk masuk panel.</p>
         <form id="form-setup" class="space-y-3">
-          <input name="username" required minlength="3" placeholder="Username" class="w-full rounded-lg bg-slate-900 border border-white/10 px-3 py-2.5 text-sm outline-none focus:border-emerald-500/60 transition-colors" />
-          <input name="password" type="password" required minlength="6" placeholder="Password (min. 6)" class="w-full rounded-lg bg-slate-900 border border-white/10 px-3 py-2.5 text-sm outline-none focus:border-emerald-500/60 transition-colors" />
-          <button class="w-full rounded-lg bg-emerald-600 hover:bg-emerald-500 py-2.5 text-sm font-semibold transition-colors">Buat & Masuk</button>
+          <input name="username" required minlength="3" placeholder="Username" class="input" />
+          <input name="password" type="password" required minlength="6" placeholder="Password (min. 6)" class="input" />
+          <button class="btn-primary btn-emerald w-full">Buat &amp; Masuk</button>
         </form>
       </div>
     </section>
 
     <!-- ===== View: Login ===== -->
-    <section id="view-login" class="hidden max-w-sm mx-auto mt-20">
-      <div class="rounded-2xl border border-white/10 bg-white/5 p-6 backdrop-blur">
-        <div class="w-12 h-12 rounded-xl bg-sky-500/15 grid place-items-center mb-4">
+    <section id="view-login" class="hidden max-w-sm mx-auto mt-24 fade-in">
+      <div class="card p-7">
+        <div class="w-12 h-12 rounded-xl bg-sky-500/15 grid place-items-center mb-4 ring-1 ring-sky-500/20">
           <i data-lucide="lock" class="w-6 h-6 text-sky-400"></i>
         </div>
-        <h2 class="font-semibold mb-5">Masuk Panel</h2>
+        <h2 class="font-semibold text-lg tracking-tight mb-1">Masuk Panel</h2>
+        <p class="text-xs text-slate-400 mb-6">Selamat datang kembali.</p>
         <form id="form-login" class="space-y-3">
-          <input name="username" required placeholder="Username" class="w-full rounded-lg bg-slate-900 border border-white/10 px-3 py-2.5 text-sm outline-none focus:border-sky-500/60 transition-colors" />
-          <input name="password" type="password" required placeholder="Password" class="w-full rounded-lg bg-slate-900 border border-white/10 px-3 py-2.5 text-sm outline-none focus:border-sky-500/60 transition-colors" />
-          <button class="w-full rounded-lg bg-sky-600 hover:bg-sky-500 py-2.5 text-sm font-semibold transition-colors">Masuk</button>
+          <input name="username" required placeholder="Username" class="input" />
+          <input name="password" type="password" required placeholder="Password" class="input" />
+          <button class="btn-primary btn-sky w-full">Masuk</button>
         </form>
       </div>
     </section>
@@ -73,9 +138,9 @@
     <!-- ===== View: Dashboard ===== -->
     <section id="view-dash" class="hidden space-y-5">
 
-      <!-- Status server -->
-      <div class="rounded-2xl border border-white/10 bg-white/5 p-4 backdrop-blur">
-        <div class="flex flex-wrap items-center gap-x-5 gap-y-2 text-[11px]">
+      <!-- 1 · Kesehatan server -->
+      <div class="card p-5 fade-in">
+        <div class="flex flex-wrap items-center gap-x-5 gap-y-2 text-[11px] mb-4 pb-4 border-b border-white/5">
           <span class="flex items-center gap-1.5 text-slate-400">
             <i data-lucide="server" class="w-3.5 h-3.5 text-sky-400"></i>
             IP <b id="server-ip" class="font-mono text-slate-200">…</b>
@@ -85,130 +150,142 @@
           <span id="env-uvicorn" class="flex items-center gap-1.5"></span>
           <span class="ml-auto text-slate-500"><b id="inst-count" class="text-slate-200">0</b> instance</span>
         </div>
-      </div>
-
-      <!-- Statistik server (mbps/cpu/ram/storage realtime) -->
-      <div class="rounded-2xl border border-white/10 bg-white/5 p-4 backdrop-blur">
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div class="flex items-center gap-2.5 min-w-0">
-            <div class="w-9 h-9 rounded-xl bg-emerald-500/10 grid place-items-center shrink-0"><i data-lucide="arrow-up-down" class="w-4 h-4 text-emerald-400"></i></div>
-            <div class="min-w-0">
-              <p class="text-[10px] uppercase tracking-wide text-slate-500">Bandwidth</p>
-              <p class="text-sm font-semibold tabular-nums truncate"><span id="sys-up" class="text-emerald-300">↑ 0.0</span> <span id="sys-down" class="text-sky-300">↓ 0.0</span> <span class="text-slate-500 text-[10px]">Mbps</span></p>
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-4">
+          <div>
+            <div class="flex items-center gap-2 text-slate-500 mb-1">
+              <i data-lucide="arrow-up-down" class="w-3.5 h-3.5 text-emerald-400"></i>
+              <span class="text-[10px] uppercase tracking-wider font-medium">Bandwidth</span>
             </div>
+            <p class="text-base font-bold tabular-nums leading-none">
+              <span id="sys-up" class="text-emerald-300">↑ 0.0</span>
+              <span id="sys-down" class="text-sky-300 ml-1.5">↓ 0.0</span>
+              <span class="text-slate-500 text-[10px] font-medium">Mbps</span>
+            </p>
           </div>
-          <div class="flex items-center gap-2.5 min-w-0">
-            <div class="w-9 h-9 rounded-xl bg-sky-500/10 grid place-items-center shrink-0"><i data-lucide="cpu" class="w-4 h-4 text-sky-400"></i></div>
-            <div class="min-w-0">
-              <p class="text-[10px] uppercase tracking-wide text-slate-500">CPU</p>
-              <p class="text-sm font-semibold tabular-nums"><span id="sys-cpu">0.0</span><span class="text-slate-500 text-[10px]">%</span></p>
+          <div>
+            <div class="flex items-center gap-2 text-slate-500 mb-1">
+              <i data-lucide="cpu" class="w-3.5 h-3.5 text-sky-400"></i>
+              <span class="text-[10px] uppercase tracking-wider font-medium">CPU</span>
             </div>
+            <p class="text-base font-bold tabular-nums leading-none"><span id="sys-cpu">0.0</span><span class="text-slate-500 text-[10px] font-medium">%</span></p>
+            <div class="stat-bar"><div id="sys-cpu-bar" class="bg-sky-400" style="width:0%"></div></div>
           </div>
-          <div class="flex items-center gap-2.5 min-w-0">
-            <div class="w-9 h-9 rounded-xl bg-amber-500/10 grid place-items-center shrink-0"><i data-lucide="memory-stick" class="w-4 h-4 text-amber-400"></i></div>
-            <div class="min-w-0">
-              <p class="text-[10px] uppercase tracking-wide text-slate-500">RAM</p>
-              <p class="text-sm font-semibold tabular-nums"><span id="sys-mem">0.0</span><span class="text-slate-500 text-[10px]">% · <span id="sys-mem-gb">–</span></span></p>
+          <div>
+            <div class="flex items-center gap-2 text-slate-500 mb-1">
+              <i data-lucide="memory-stick" class="w-3.5 h-3.5 text-amber-400"></i>
+              <span class="text-[10px] uppercase tracking-wider font-medium">RAM</span>
             </div>
+            <p class="text-base font-bold tabular-nums leading-none"><span id="sys-mem">0.0</span><span class="text-slate-500 text-[10px] font-medium">% · <span id="sys-mem-gb">–</span></span></p>
+            <div class="stat-bar"><div id="sys-mem-bar" class="bg-amber-400" style="width:0%"></div></div>
           </div>
-          <div class="flex items-center gap-2.5 min-w-0">
-            <div class="w-9 h-9 rounded-xl bg-violet-500/10 grid place-items-center shrink-0"><i data-lucide="hard-drive" class="w-4 h-4 text-violet-400"></i></div>
-            <div class="min-w-0">
-              <p class="text-[10px] uppercase tracking-wide text-slate-500">Storage</p>
-              <p class="text-sm font-semibold tabular-nums"><span id="sys-disk">0.0</span><span class="text-slate-500 text-[10px]">% · <span id="sys-disk-gb">–</span></span></p>
+          <div>
+            <div class="flex items-center gap-2 text-slate-500 mb-1">
+              <i data-lucide="hard-drive" class="w-3.5 h-3.5 text-violet-400"></i>
+              <span class="text-[10px] uppercase tracking-wider font-medium">Storage</span>
             </div>
+            <p class="text-base font-bold tabular-nums leading-none"><span id="sys-disk">0.0</span><span class="text-slate-500 text-[10px] font-medium">% · <span id="sys-disk-gb">–</span></span></p>
+            <div class="stat-bar"><div id="sys-disk-bar" class="bg-violet-400" style="width:0%"></div></div>
           </div>
         </div>
       </div>
 
       <!-- Peringatan lingkungan -->
-      <div id="env-warnings" class="hidden rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200"></div>
+      <div id="env-warnings" class="hidden rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200 fade-in"></div>
 
-      <!-- Domain panel -->
-      <div class="rounded-2xl border border-white/10 bg-white/5 p-5 backdrop-blur">
+      <!-- 2 · Domain panel -->
+      <div class="card p-5 fade-in">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="min-w-[240px]">
-            <h3 class="text-sm font-semibold flex items-center gap-2"><i data-lucide="globe" class="w-4 h-4 text-sky-400"></i> Domain Panel</h3>
-            <p class="text-[11px] text-slate-500 mt-0.5">Akses panel via HTTPS (mis. panel.example.com). Kosongkan = pakai IP:9000.</p>
+            <h3 class="section-title"><i data-lucide="globe" class="w-4 h-4 text-sky-400"></i> Domain Panel</h3>
+            <p class="section-sub">Akses panel via HTTPS (mis. panel.example.com). Kosongkan = pakai IP:9000.</p>
           </div>
           <form id="form-panel-domain" class="flex gap-2">
-            <input name="panel_domain" id="panel-domain" placeholder="panel.example.com" class="w-56 rounded-lg bg-slate-900 border border-white/10 px-3 py-2 text-xs outline-none focus:border-sky-500/60 transition-colors" />
-            <button class="rounded-lg bg-sky-600 hover:bg-sky-500 px-3.5 py-2 text-xs font-semibold transition-colors">Simpan</button>
+            <input name="panel_domain" id="panel-domain" placeholder="panel.example.com" class="input !w-56 !text-xs" />
+            <button class="btn-primary btn-sky !px-4 !text-xs">Simpan</button>
           </form>
         </div>
       </div>
 
-      <!-- Tambah instance -->
-      <div class="rounded-2xl border border-emerald-500/20 bg-gradient-to-br from-emerald-500/[0.07] to-transparent p-5 backdrop-blur">
-        <h3 class="text-sm font-semibold flex items-center gap-2 mb-1"><i data-lucide="plus-circle" class="w-4 h-4 text-emerald-400"></i> Instance Baru</h3>
-        <p class="text-[11px] text-slate-500 mb-4">Port &amp; proses dibuat otomatis. Tipe <b class="text-slate-300">Biasa</b> langsung jalan via IP:port; tipe <b class="text-slate-300">YouTube API</b> wajib subdomain (SSL otomatis).</p>
-        <form id="form-create" class="space-y-3">
+      <!-- 3 · Instance baru -->
+      <div class="card p-5 fade-in !border-emerald-500/20 bg-gradient-to-br from-emerald-500/[0.05] to-transparent">
+        <div class="mb-4">
+          <h3 class="section-title"><i data-lucide="plus-circle" class="w-4 h-4 text-emerald-400"></i> Instance Baru</h3>
+          <p class="section-sub">Port &amp; proses dibuat otomatis. Tipe <b class="text-slate-300">Biasa</b> langsung jalan via IP:port; tipe <b class="text-slate-300">YouTube API</b> wajib subdomain (SSL otomatis).</p>
+        </div>
+        <form id="form-create" class="space-y-3.5">
+          <div id="create-type" class="grid grid-cols-2 gap-2.5 max-w-md">
+            <button type="button" data-type="biasa" class="type-btn rounded-xl border px-4 py-3 text-left transition-all">
+              <div class="flex items-center gap-2 text-sm font-semibold"><i data-lucide="key-round" class="w-4 h-4"></i> Biasa</div>
+              <div class="text-[10px] mt-1 opacity-70">Stream key manual · IP:port</div>
+            </button>
+            <button type="button" data-type="yt" class="type-btn rounded-xl border px-4 py-3 text-left transition-all">
+              <div class="flex items-center gap-2 text-sm font-semibold"><i data-lucide="youtube" class="w-4 h-4"></i> YouTube API</div>
+              <div class="text-[10px] mt-1 opacity-70">Live otomatis + penonton · perlu subdomain</div>
+            </button>
+          </div>
           <div class="flex flex-wrap gap-2">
-            <input name="name" required placeholder="nama (mis. tv2)" pattern="[a-z0-9][a-z0-9-]{1,29}" class="w-44 rounded-lg bg-slate-900 border border-white/10 px-3 py-2 text-sm outline-none focus:border-emerald-500/60 transition-colors" />
-            <input name="domain" id="create-domain" placeholder="subdomain (opsional untuk Biasa)" class="flex-1 min-w-[220px] rounded-lg bg-slate-900 border border-white/10 px-3 py-2 text-sm outline-none focus:border-emerald-500/60 transition-colors" />
-            <button id="btn-create" class="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-sm font-semibold transition-colors flex items-center gap-1.5"><i data-lucide="rocket" class="w-4 h-4"></i> Buat</button>
+            <input name="name" required placeholder="nama (mis. tv2)" pattern="[a-z0-9][a-z0-9-]{1,29}" class="input !w-44" />
+            <input name="domain" id="create-domain" placeholder="subdomain (opsional untuk Biasa)" class="input flex-1 min-w-[220px]" />
+            <button id="btn-create" class="btn-primary btn-emerald"><i data-lucide="rocket" class="w-4 h-4"></i> Buat</button>
           </div>
-          <div id="create-type" class="grid grid-cols-2 gap-2 max-w-md">
-            <button type="button" data-type="biasa" class="type-btn rounded-lg border px-3 py-2.5 text-left transition-colors">
-              <div class="flex items-center gap-2 text-sm font-medium"><i data-lucide="key-round" class="w-4 h-4"></i> Biasa</div>
-              <div class="text-[10px] mt-0.5 opacity-70">Stream key manual · IP:port</div>
-            </button>
-            <button type="button" data-type="yt" class="type-btn rounded-lg border px-3 py-2.5 text-left transition-colors">
-              <div class="flex items-center gap-2 text-sm font-medium"><i data-lucide="youtube" class="w-4 h-4"></i> YouTube API</div>
-              <div class="text-[10px] mt-0.5 opacity-70">Live otomatis + penonton · perlu subdomain</div>
-            </button>
-          </div>
-          <div id="create-yt" class="hidden grid sm:grid-cols-2 gap-2 rounded-xl border border-rose-500/20 bg-rose-500/5 p-3">
-            <input name="yt_client_id" placeholder="Client ID (xxxx.apps.googleusercontent.com)" class="rounded-lg bg-slate-900 border border-white/10 px-3 py-2 text-xs font-mono outline-none focus:border-rose-500/60 transition-colors" />
-            <input name="yt_client_secret" type="password" placeholder="Client Secret (GOCSPX-…)" class="rounded-lg bg-slate-900 border border-white/10 px-3 py-2 text-xs font-mono outline-none focus:border-rose-500/60 transition-colors" />
-            <p class="sm:col-span-2 text-[11px] text-slate-500">Daftarkan <b class="text-slate-300">Authorized redirect URI</b> ini di Google Cloud Console → Credentials → OAuth client:<br><code id="create-redir" class="font-mono text-rose-300/80 select-all">https://SUBDOMAIN/api/youtube/oauth/callback</code></p>
+          <div id="create-yt" class="hidden grid sm:grid-cols-2 gap-2.5 rounded-xl border border-rose-500/20 bg-rose-500/[.06] p-3.5">
+            <input name="yt_client_id" placeholder="Client ID (xxxx.apps.googleusercontent.com)" class="input !text-xs font-mono" />
+            <input name="yt_client_secret" type="password" placeholder="Client Secret (GOCSPX-…)" class="input !text-xs font-mono" />
+            <p class="sm:col-span-2 text-[11px] text-slate-500 leading-relaxed">Daftarkan <b class="text-slate-300">Authorized redirect URI</b> ini di Google Cloud Console → Credentials → OAuth client:<br><code id="create-redir" class="font-mono text-rose-300/80 select-all">https://SUBDOMAIN/api/youtube/oauth/callback</code></p>
           </div>
         </form>
       </div>
 
-      <!-- Daftar instance -->
-      <div>
+      <!-- 4 · Daftar instance -->
+      <div class="fade-in">
         <div class="flex items-center justify-between mb-3 px-1">
-          <h3 class="text-sm font-semibold flex items-center gap-2"><i data-lucide="layers" class="w-4 h-4 text-violet-400"></i> Instances</h3>
-          <button id="btn-refresh" class="text-[11px] text-slate-400 hover:text-slate-200 flex items-center gap-1 transition-colors"><i data-lucide="refresh-cw" class="w-3 h-3"></i> Refresh</button>
+          <div>
+            <h3 class="section-title"><i data-lucide="layers" class="w-4 h-4 text-violet-400"></i> Instances</h3>
+            <p class="section-sub">Klik kartu untuk aksi — start/stop, edit, logs, hapus.</p>
+          </div>
+          <button id="btn-refresh" class="btn-ghost text-[11px] px-3 py-1.5 text-slate-400 hover:text-slate-200 flex items-center gap-1.5 transition-colors"><i data-lucide="refresh-cw" class="w-3 h-3"></i> Refresh</button>
         </div>
         <div id="instances-body" class="space-y-3"></div>
-        <div id="empty-msg" class="hidden rounded-2xl border border-dashed border-white/10 px-5 py-10 text-center">
-          <i data-lucide="inbox" class="w-8 h-8 text-slate-600 mx-auto mb-2"></i>
+        <div id="empty-msg" class="hidden rounded-2xl border border-dashed border-white/10 px-5 py-12 text-center">
+          <div class="w-12 h-12 rounded-2xl bg-white/5 grid place-items-center mx-auto mb-3"><i data-lucide="inbox" class="w-6 h-6 text-slate-600"></i></div>
           <p class="text-xs text-slate-500">Belum ada instance. Buat yang pertama di atas.</p>
         </div>
       </div>
     </section>
   </div>
 
+  <footer class="max-w-5xl mx-auto px-4 pb-8 text-center">
+    <p class="text-[10px] text-slate-600">Streambos Panel — satu panel untuk semua instance</p>
+  </footer>
+
   <!-- Modal edit instance -->
   <div id="modal-edit" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-md rounded-2xl border border-white/10 bg-slate-900 overflow-hidden shadow-2xl">
-      <div class="flex items-center justify-between px-5 py-3.5 border-b border-white/10">
-        <h4 class="text-sm font-semibold flex items-center gap-2"><i data-lucide="settings-2" class="w-4 h-4 text-sky-400"></i> Edit — <span id="edit-name"></span></h4>
-        <button id="btn-close-edit" class="text-slate-400 hover:text-white"><i data-lucide="x" class="w-4 h-4"></i></button>
+    <div class="w-full max-w-md card !bg-slate-900/95 overflow-hidden shadow-2xl fade-in">
+      <div class="flex items-center justify-between px-5 py-4 border-b border-white/[.07]">
+        <h4 class="text-sm font-semibold flex items-center gap-2"><i data-lucide="settings-2" class="w-4 h-4 text-sky-400"></i> Edit — <span id="edit-name" class="text-sky-300"></span></h4>
+        <button id="btn-close-edit" class="icon-btn !w-8 !h-8"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <form id="form-edit" class="p-5 space-y-4">
         <div>
           <label class="block text-[11px] font-medium text-slate-400 mb-1.5">Domain / subdomain</label>
-          <input id="edit-domain" placeholder="tv2.example.com — kosongkan = IP:port" class="w-full rounded-lg bg-slate-950 border border-white/10 px-3 py-2 text-sm outline-none focus:border-sky-500/60 transition-colors" />
+          <input id="edit-domain" placeholder="tv2.example.com — kosongkan = IP:port" class="input" />
         </div>
         <div>
           <label class="block text-[11px] font-medium text-slate-400 mb-1.5">Tipe instance</label>
-          <div id="edit-type" class="grid grid-cols-2 gap-2">
-            <button type="button" data-type="biasa" class="etype-btn rounded-lg border px-3 py-2 text-left text-sm transition-colors"><i data-lucide="key-round" class="w-3.5 h-3.5 inline"></i> Biasa</button>
-            <button type="button" data-type="yt" class="etype-btn rounded-lg border px-3 py-2 text-left text-sm transition-colors"><i data-lucide="youtube" class="w-3.5 h-3.5 inline"></i> YouTube API</button>
+          <div id="edit-type" class="grid grid-cols-2 gap-2.5">
+            <button type="button" data-type="biasa" class="etype-btn rounded-xl border px-3.5 py-2.5 text-left text-sm transition-all"><i data-lucide="key-round" class="w-3.5 h-3.5 inline"></i> Biasa</button>
+            <button type="button" data-type="yt" class="etype-btn rounded-xl border px-3.5 py-2.5 text-left text-sm transition-all"><i data-lucide="youtube" class="w-3.5 h-3.5 inline"></i> YouTube API</button>
           </div>
         </div>
-        <div id="edit-yt" class="hidden space-y-2 rounded-xl border border-rose-500/20 bg-rose-500/5 p-3">
-          <input id="edit-cid" placeholder="Client ID (xxxx.apps.googleusercontent.com)" class="w-full rounded-lg bg-slate-950 border border-white/10 px-3 py-2 text-xs font-mono outline-none focus:border-rose-500/60" />
-          <input id="edit-csec" type="password" placeholder="Client Secret — kosongkan = tetap" class="w-full rounded-lg bg-slate-950 border border-white/10 px-3 py-2 text-xs font-mono outline-none focus:border-rose-500/60" />
-          <p class="text-[11px] text-slate-500">Authorized redirect URI untuk Google Cloud Console:<br><code id="edit-redir" class="font-mono text-rose-300/80 select-all"></code></p>
+        <div id="edit-yt" class="hidden space-y-2.5 rounded-xl border border-rose-500/20 bg-rose-500/[.06] p-3.5">
+          <input id="edit-cid" placeholder="Client ID (xxxx.apps.googleusercontent.com)" class="input !text-xs font-mono" />
+          <input id="edit-csec" type="password" placeholder="Client Secret — kosongkan = tetap" class="input !text-xs font-mono" />
+          <p class="text-[11px] text-slate-500 leading-relaxed">Authorized redirect URI untuk Google Cloud Console:<br><code id="edit-redir" class="font-mono text-rose-300/80 select-all"></code></p>
         </div>
         <p class="text-[11px] text-slate-500 flex items-center gap-1.5"><i data-lucide="info" class="w-3 h-3"></i> Instance di-restart otomatis setelah disimpan.</p>
         <div class="flex gap-2 pt-1">
-          <button type="button" id="btn-cancel-edit" class="flex-1 rounded-lg bg-white/5 border border-white/10 py-2 text-sm hover:bg-white/10 transition-colors">Batal</button>
-          <button class="flex-1 rounded-lg bg-sky-600 hover:bg-sky-500 py-2 text-sm font-semibold transition-colors">Simpan</button>
+          <button type="button" id="btn-cancel-edit" class="btn-ghost flex-1 py-2.5 text-sm">Batal</button>
+          <button class="btn-primary btn-sky flex-1">Simpan</button>
         </div>
       </form>
     </div>
@@ -216,17 +293,17 @@
 
   <!-- Modal logs -->
   <div id="modal-logs" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-3xl rounded-2xl border border-white/10 bg-slate-900 overflow-hidden shadow-2xl">
-      <div class="flex items-center justify-between px-4 py-3 border-b border-white/10">
+    <div class="w-full max-w-3xl card !bg-slate-900/95 overflow-hidden shadow-2xl fade-in">
+      <div class="flex items-center justify-between px-4 py-3.5 border-b border-white/[.07]">
         <h4 class="text-sm font-semibold flex items-center gap-2"><i data-lucide="file-text" class="w-4 h-4 text-slate-400"></i> <span id="logs-title">Logs</span></h4>
-        <button id="btn-close-logs" class="text-slate-400 hover:text-white"><i data-lucide="x" class="w-4 h-4"></i></button>
+        <button id="btn-close-logs" class="icon-btn !w-8 !h-8"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
-      <pre id="logs-body" class="text-[11px] leading-relaxed text-slate-300 p-4 max-h-[60vh] overflow-auto whitespace-pre-wrap"></pre>
+      <pre id="logs-body" class="text-[11px] leading-relaxed text-slate-300 p-4 max-h-[60vh] overflow-auto whitespace-pre-wrap font-mono"></pre>
     </div>
   </div>
 
   <!-- Toast -->
-  <div id="toast" class="hidden fixed bottom-5 right-5 z-50 rounded-xl border border-white/10 bg-slate-800/95 backdrop-blur px-4 py-3 text-sm shadow-2xl max-w-sm"></div>
+  <div id="toast" class="hidden fixed bottom-5 right-5 z-50 rounded-xl border bg-slate-800/95 backdrop-blur px-4 py-3 text-sm shadow-2xl max-w-sm fade-in"></div>
 
   <script src="/static/app.js"></script>
 </body>

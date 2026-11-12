@@ -105,19 +105,22 @@ async function loadSystem() {
     const s = await api("/system");
     $("#sys-up").textContent = "↑ " + (s.upload_mbps || 0).toFixed(1);
     $("#sys-down").textContent = "↓ " + (s.download_mbps || 0).toFixed(1);
+    const setBar = (id, pct, warnAt, critAt, base) => {
+      const bar = $(id);
+      if (!bar) return;
+      bar.style.width = Math.min(100, pct) + "%";
+      bar.className = pct >= critAt ? "bg-rose-400" : pct >= warnAt ? "bg-amber-400" : base;
+    };
     const cpu = $("#sys-cpu");
     cpu.textContent = (s.cpu_percent || 0).toFixed(1);
-    cpu.parentElement.classList.toggle("text-rose-300", s.cpu_percent >= 85);
-    cpu.parentElement.classList.toggle("text-amber-300", s.cpu_percent >= 60 && s.cpu_percent < 85);
+    setBar("#sys-cpu-bar", s.cpu_percent || 0, 60, 85, "bg-sky-400");
     const mem = $("#sys-mem");
     mem.textContent = (s.mem_percent || 0).toFixed(1);
-    mem.parentElement.classList.toggle("text-rose-300", s.mem_percent >= 90);
-    mem.parentElement.classList.toggle("text-amber-300", s.mem_percent >= 75 && s.mem_percent < 90);
+    setBar("#sys-mem-bar", s.mem_percent || 0, 75, 90, "bg-amber-400");
     $("#sys-mem-gb").textContent = fmtGb(s.mem_used) + "/" + fmtGb(s.mem_total);
     const dk = $("#sys-disk");
     dk.textContent = (s.disk_percent || 0).toFixed(1);
-    dk.parentElement.classList.toggle("text-rose-300", s.disk_percent >= 90);
-    dk.parentElement.classList.toggle("text-amber-300", s.disk_percent >= 75 && s.disk_percent < 90);
+    setBar("#sys-disk-bar", s.disk_percent || 0, 75, 90, "bg-violet-400");
     $("#sys-disk-gb").textContent = fmtGb(s.disk_used) + "/" + fmtGb(s.disk_total);
   } catch (e) {}
 }
@@ -145,13 +148,13 @@ function statusPill(st) {
     errored: ["bg-rose-500/15 text-rose-300 border-rose-500/30", "error"],
   };
   const [cls, label] = map[st] || ["bg-slate-500/15 text-slate-500 border-slate-500/30", st || "—"];
-  return `<span class="px-2 py-0.5 rounded-full border text-[10px] font-semibold ${cls}">${label}</span>`;
+  return `<span class="chip ${cls} !font-semibold">${label}</span>`;
 }
 
 function typeBadge(t) {
   return t === "yt"
-    ? '<span class="px-2 py-0.5 rounded-full border text-[10px] font-semibold bg-rose-500/15 text-rose-300 border-rose-500/30"><i data-lucide="youtube" class="w-2.5 h-2.5 inline -mt-0.5"></i> YT API</span>'
-    : '<span class="px-2 py-0.5 rounded-full border text-[10px] font-semibold bg-sky-500/15 text-sky-300 border-sky-500/30"><i data-lucide="key-round" class="w-2.5 h-2.5 inline -mt-0.5"></i> BIASA</span>';
+    ? '<span class="chip bg-rose-500/15 text-rose-300 border-rose-500/30"><i data-lucide="youtube" class="w-2.5 h-2.5"></i> YT API</span>'
+    : '<span class="chip bg-sky-500/15 text-sky-300 border-sky-500/30"><i data-lucide="key-round" class="w-2.5 h-2.5"></i> BIASA</span>';
 }
 
 function quotaChip(r) {
@@ -165,57 +168,63 @@ function quotaChip(r) {
     : "text-fuchsia-300/90 border-fuchsia-500/20 bg-fuchsia-500/10";
   const proj = Object.entries(q.projects || {})
     .map(([k, v]) => `${k}: ${v.toLocaleString("id-ID")}`).join("\n");
-  return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-sans font-medium ${cls}"
+  return `<span class="chip font-sans ${cls}"
     title="Kuota YouTube API instance ini hari ini (reset 00:00 Pacific)${proj ? "\n" + proj : ""}">
     <i data-lucide="gauge" class="w-2.5 h-2.5"></i> token ${q.used.toLocaleString("id-ID")}/${q.limit.toLocaleString("id-ID")}</span>`;
 }
 
 function dnsPill(d) {
   if (!d) return `<span class="text-[11px] text-slate-600">DNS cek…</span>`;
-  if (d.match) return `<span class="px-2 py-0.5 rounded-full border text-[10px] font-medium bg-emerald-500/15 text-emerald-300 border-emerald-500/30" title="${esc(d.domain_ip)}">DNS OK</span>`;
-  if (d.resolved) return `<span class="px-2 py-0.5 rounded-full border text-[10px] font-medium bg-amber-500/15 text-amber-300 border-amber-500/30" title="mengarah ke ${esc(d.domain_ip)}, bukan ${esc(d.server_ip)}">DNS salah IP</span>`;
-  return `<span class="px-2 py-0.5 rounded-full border text-[10px] font-medium bg-rose-500/15 text-rose-300 border-rose-500/30">DNS belum resolve</span>`;
+  if (d.match) return `<span class="chip bg-emerald-500/15 text-emerald-300 border-emerald-500/30" title="${esc(d.domain_ip)}">DNS OK</span>`;
+  if (d.resolved) return `<span class="chip bg-amber-500/15 text-amber-300 border-amber-500/30" title="mengarah ke ${esc(d.domain_ip)}, bukan ${esc(d.server_ip)}">DNS salah IP</span>`;
+  return `<span class="chip bg-rose-500/15 text-rose-300 border-rose-500/30">DNS belum resolve</span>`;
 }
 
 function instCard(r) {
   const st = r.pm2 || {};
   const online = st.status === "online";
   const up = online ? fmtUptime(st.uptime_ms) : "-";
-  return `<div class="rounded-2xl border border-white/10 bg-white/5 backdrop-blur p-5 hover:border-white/20 transition-colors">
-    <div class="flex items-start justify-between gap-3 flex-wrap">
-      <div class="min-w-0">
+  return `<div class="card card-lift p-5 fade-in">
+    <div class="flex items-start gap-3.5">
+      <div class="mt-1.5 shrink-0 ${online ? "text-emerald-400" : "text-slate-600"}" title="${esc(st.status || "offline")}">
+        <span class="block w-2.5 h-2.5 rounded-full bg-current ${online ? "dot-pulse" : ""}"></span>
+      </div>
+      <div class="flex-1 min-w-0">
         <div class="flex items-center gap-2 flex-wrap">
-          <span class="font-semibold">${esc(r.name)}</span>
+          <span class="font-semibold tracking-tight">${esc(r.name)}</span>
           ${typeBadge(r.instance_type)}
           ${statusPill(st.status)}
         </div>
-        <div class="text-[11px] text-slate-500 font-mono mt-1.5">
-          ${r.domain ? esc(r.domain) : "tanpa domain"} · port ${r.port} · up ${up} · ${fmtMem(st.memory)}
+        <div class="text-[11px] text-slate-500 font-mono mt-1.5 flex items-center gap-x-1.5 gap-y-1 flex-wrap">
+          <span>${r.domain ? esc(r.domain) : "tanpa domain"}</span>
+          <span class="text-slate-700">·</span><span>port ${r.port}</span>
+          <span class="text-slate-700">·</span><span>up ${up}</span>
+          <span class="text-slate-700">·</span><span>${fmtMem(st.memory)}</span>
           ${quotaChip(r)}
         </div>
-        <a href="${esc(r.url)}" target="_blank" class="inline-flex items-center gap-1.5 text-xs text-sky-400 hover:text-sky-300 mt-1.5 font-mono break-all">
+        <a href="${esc(r.url)}" target="_blank" class="inline-flex items-center gap-1 text-xs text-sky-400/90 hover:text-sky-300 mt-2 font-mono break-all transition-colors">
           ${esc(r.url)} <i data-lucide="external-link" class="w-3 h-3 shrink-0"></i>
         </a>
       </div>
       <div class="flex gap-1 shrink-0">
         ${online
-          ? `<button onclick="instAction(${r.id},'stop')" class="p-2 rounded-lg bg-white/5 hover:bg-amber-500/15 text-slate-400 hover:text-amber-300 transition-colors" title="Stop"><i data-lucide="square" class="w-3.5 h-3.5"></i></button>
-             <button onclick="instAction(${r.id},'restart')" class="p-2 rounded-lg bg-white/5 hover:bg-sky-500/15 text-slate-400 hover:text-sky-300 transition-colors" title="Restart"><i data-lucide="rotate-cw" class="w-3.5 h-3.5"></i></button>`
-          : `<button onclick="instAction(${r.id},'start')" class="p-2 rounded-lg bg-white/5 hover:bg-emerald-500/15 text-slate-400 hover:text-emerald-300 transition-colors" title="Start"><i data-lucide="play" class="w-3.5 h-3.5"></i></button>`}
-        <button onclick="openEdit(${r.id})" class="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-slate-400 hover:text-slate-200 transition-colors" title="Edit domain / tipe / kredensial"><i data-lucide="settings-2" class="w-3.5 h-3.5"></i></button>
-        <button onclick="showLogs(${r.id},'${esc(r.name)}')" class="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-slate-400 hover:text-slate-200 transition-colors" title="Logs"><i data-lucide="file-text" class="w-3.5 h-3.5"></i></button>
-        <button onclick="delInstance(${r.id},'${esc(r.name)}')" class="p-2 rounded-lg bg-white/5 hover:bg-rose-500/15 text-slate-400 hover:text-rose-400 transition-colors" title="Hapus"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+          ? `<button onclick="instAction(${r.id},'stop')" class="icon-btn warn" title="Stop"><i data-lucide="square" class="w-3.5 h-3.5"></i></button>
+             <button onclick="instAction(${r.id},'restart')" class="icon-btn info" title="Restart"><i data-lucide="rotate-cw" class="w-3.5 h-3.5"></i></button>`
+          : `<button onclick="instAction(${r.id},'start')" class="icon-btn ok" title="Start"><i data-lucide="play" class="w-3.5 h-3.5"></i></button>`}
+        <button onclick="openEdit(${r.id})" class="icon-btn" title="Edit domain / tipe / kredensial"><i data-lucide="settings-2" class="w-3.5 h-3.5"></i></button>
+        <button onclick="showLogs(${r.id},'${esc(r.name)}')" class="icon-btn" title="Logs"><i data-lucide="file-text" class="w-3.5 h-3.5"></i></button>
+        <button onclick="delInstance(${r.id},'${esc(r.name)}')" class="icon-btn danger" title="Hapus"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
       </div>
     </div>
-    <div class="mt-3.5 pt-3.5 border-t border-white/5 flex flex-wrap items-center gap-2">
+    <div class="mt-4 pt-3.5 border-t border-white/5 flex flex-wrap items-center gap-1.5">
       <span data-dns="${r.id}">${r.domain ? dnsPill(null) : '<span class="text-[11px] text-slate-600">via IP:port</span>'}</span>
       ${r.domain ? (r.caddy_ok
-        ? '<span class="px-2 py-0.5 rounded-full border text-[10px] font-medium bg-emerald-500/15 text-emerald-300 border-emerald-500/30">SSL auto</span>'
-        : `<button onclick="instAction(${r.id},'retry_caddy')" class="px-2 py-0.5 rounded-full border text-[10px] font-medium bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25 transition-colors" title="Coba lagi setup domain/SSL">SSL retry</button>`) : ""}
-      ${r.redirect_uri ? `<button onclick="copyText('${esc(r.redirect_uri)}','Redirect URI disalin')" class="px-2 py-0.5 rounded-full border text-[10px] font-mono bg-rose-500/10 text-rose-300/90 border-rose-500/20 hover:bg-rose-500/20 transition-colors flex items-center gap-1" title="${esc(r.redirect_uri)} — klik untuk salin (daftarkan di Google Cloud Console)"><i data-lucide="copy" class="w-2.5 h-2.5"></i> redirect URI</button>` : ""}
-      <a href="${esc(r.url)}/privacy" target="_blank" class="px-2 py-0.5 rounded-full border text-[10px] bg-white/5 text-slate-400 border-white/10 hover:border-white/25 hover:text-slate-200 transition-colors flex items-center gap-1"><i data-lucide="shield" class="w-2.5 h-2.5"></i> privacy</a>
-      <a href="${esc(r.url)}/tos" target="_blank" class="px-2 py-0.5 rounded-full border text-[10px] bg-white/5 text-slate-400 border-white/10 hover:border-white/25 hover:text-slate-200 transition-colors flex items-center gap-1"><i data-lucide="file-text" class="w-2.5 h-2.5"></i> tos</a>
-      <button onclick="copyText('${esc(r.url)}','URL disalin')" class="ml-auto px-2 py-0.5 rounded-full border text-[10px] bg-white/5 text-slate-400 border-white/10 hover:border-white/25 transition-colors flex items-center gap-1"><i data-lucide="link" class="w-2.5 h-2.5"></i> salin URL</button>
+        ? '<span class="chip bg-emerald-500/15 text-emerald-300 border-emerald-500/30"><i data-lucide="lock" class="w-2.5 h-2.5"></i> SSL auto</span>'
+        : `<button onclick="instAction(${r.id},'retry_caddy')" class="chip bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25" title="Coba lagi setup domain/SSL">SSL retry</button>`) : ""}
+      ${r.redirect_uri ? `<button onclick="copyText('${esc(r.redirect_uri)}','Redirect URI disalin')" class="chip !font-mono bg-rose-500/10 text-rose-300/90 border-rose-500/20 hover:bg-rose-500/20" title="${esc(r.redirect_uri)} — klik untuk salin (daftarkan di Google Cloud Console)"><i data-lucide="copy" class="w-2.5 h-2.5"></i> redirect URI</button>` : ""}
+      <a href="${esc(r.url)}/privacy" target="_blank" class="chip bg-white/5 text-slate-400 border-white/10 hover:border-white/25 hover:text-slate-200"><i data-lucide="shield" class="w-2.5 h-2.5"></i> privacy</a>
+      <a href="${esc(r.url)}/tos" target="_blank" class="chip bg-white/5 text-slate-400 border-white/10 hover:border-white/25 hover:text-slate-200"><i data-lucide="file-text" class="w-2.5 h-2.5"></i> tos</a>
+      <button onclick="copyText('${esc(r.url)}','URL disalin')" class="chip ml-auto bg-white/5 text-slate-400 border-white/10 hover:border-white/25 hover:text-slate-200"><i data-lucide="link" class="w-2.5 h-2.5"></i> salin URL</button>
     </div>
   </div>`;
 }
@@ -273,8 +282,9 @@ function paintTypeBtns(sel, active) {
   $$(sel).forEach((b) => {
     const on = b.dataset.type === active;
     b.className = (sel === ".type-btn" ? "type-btn " : "etype-btn ") +
-      "rounded-lg border px-3 py-2.5 text-left transition-colors " +
-      (on ? "border-emerald-500/60 bg-emerald-500/10 text-white" : "border-white/10 bg-slate-900 text-slate-400 hover:border-white/25");
+      "rounded-xl border px-4 py-3 text-left transition-all " +
+      (on ? "border-emerald-500/50 bg-emerald-500/10 text-white shadow-[0_0_0_1px_rgba(16,185,129,.25)]"
+          : "border-white/10 bg-slate-900/60 text-slate-400 hover:border-white/25 hover:text-slate-300");
   });
   lucide.createIcons();
 }
