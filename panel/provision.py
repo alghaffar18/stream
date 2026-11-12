@@ -145,25 +145,103 @@ def pm2_action(name: str, action: str) -> tuple[bool, str]:
 
 def pm2_statuses() -> dict[str, dict]:
     """Map nama proses pm2 -> {status, uptime_ms, restarts, memory}."""
+    res = {}
+    for p in pm2_processes():
+        res[p["name"]] = {
+            "status": p["status"],
+            "uptime_ms": p["uptime_ms"],
+            "restarts": p["restarts"],
+            "memory": p["memory"],
+            "cpu": p["cpu"],
+        }
+    return res
+
+
+def pm2_processes() -> list[dict]:
+    """Info lengkap semua proses pm2: nama, status, args, cwd, env."""
     rc, out = _run([config.PM2_BIN, "jlist"], timeout=30)
     if rc != 0 or not out:
-        return {}
+        return []
     try:
         procs = json.loads(out)
     except Exception:
-        return {}
-    res = {}
+        return []
+    res = []
     for p in procs:
-        env = p.get("pm2_env") or {}
+        env2 = p.get("pm2_env") or {}
         mon = p.get("monit") or {}
-        res[p.get("name", "")] = {
-            "status": env.get("status", ""),
-            "uptime_ms": env.get("pm_uptime", 0),
-            "restarts": env.get("restart_time", 0),
+        res.append({
+            "name": p.get("name", ""),
+            "status": env2.get("status", ""),
+            "uptime_ms": env2.get("pm_uptime", 0),
+            "restarts": env2.get("restart_time", 0),
             "memory": mon.get("memory", 0),
             "cpu": mon.get("cpu", 0),
-        }
+            "cwd": env2.get("pm_cwd", ""),
+            "args": env2.get("args") or [],
+            "env": env2.get("env") or {},
+        })
     return res
+
+
+def proc_port(proc: dict) -> int:
+    """Ekstrak --port dari args proses uvicorn (fallback env PORT)."""
+    args = proc.get("args") or []
+    if isinstance(args, str):
+        args = args.split()
+    for i, a in enumerate(args):
+        a = str(a)
+        val = None
+        if a == "--port" and i + 1 < len(args):
+            val = args[i + 1]
+        elif a.startswith("--port="):
+            val = a.split("=", 1)[1]
+        if val is not None:
+            try:
+                return int(val)
+            except (TypeError, ValueError):
+                pass
+    try:
+        return int(proc.get("env", {}).get("PORT") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def adoptable() -> list[dict]:
+    """Proses pm2 streambos* yang online tapi belum terdaftar di panel.db —
+    kandidat adopsi (mis. app lawas yang dulunya dijalankan via deploy.sh).
+    Secret env (YOUTUBE_CLIENT_SECRET) sengaja TIDAK ikut dikembalikan."""
+    rows = db.list_instances()
+    used_ports = {i["port"] for i in rows}
+    managed = {pm2_name(i["name"]) for i in rows}
+    out = []
+    for p in pm2_processes():
+        n = p.get("name", "")
+        if n != "streambos" and not n.startswith(config.APP_PREFIX):
+            continue
+        if n == "streambos-panel" or n in managed:
+            continue
+        if p.get("status") != "online":
+            continue
+        port = proc_port(p)
+        if port and port in used_ports:
+            continue
+        env = p.get("env") or {}
+        cwd = p.get("cwd") or ""
+        sug = n[len(config.APP_PREFIX):] if n.startswith(config.APP_PREFIX) else "utama"
+        base, i = (sug or "utama"), 2
+        while db.find_instance(name=sug):
+            sug, i = f"{base}-{i}", i + 1
+        out.append({
+            "pm2_name": n,
+            "port": port,
+            "cwd": cwd,
+            "data_dir": env.get("STREAMBOS_DATA_DIR") or str(Path(cwd) / "data"),
+            "yt_enabled": env.get("YOUTUBE_API_ENABLED", "1")
+                          not in ("0", "false", "False", "no"),
+            "suggested_name": sug,
+        })
+    return out
 
 
 def pm2_logs(name: str, lines: int = 150) -> str:
