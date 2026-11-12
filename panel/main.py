@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import __version__, auth, config, db, provision
+from . import __version__, auth, config, db, provision, sysinfo
 
 
 class SetupIn(BaseModel):
@@ -66,6 +66,9 @@ def _instance_dict(row: dict, statuses: dict, dns: bool = False) -> dict:
         "has_yt_secret": bool((row.get("yt_client_secret") or "").strip()),
         "redirect_uri": (f"https://{domain}/api/youtube/oauth/callback"
                          if itype == "yt" and domain else ""),
+        # Kuota YouTube hari ini dibaca dari SQLite instance (read-only).
+        "quota": sysinfo.instance_quota(
+            config.INSTANCES_DIR / row["name"] / "data"),
         "pm2": st,
     }
     if dns:
@@ -151,6 +154,13 @@ def dns_check(domain: str, _=Depends(auth.require_admin)):
     if not provision.valid_domain(domain):
         raise HTTPException(400, "Domain tidak valid.")
     return provision.dns_check(domain)
+
+
+# --- system --------------------------------------------------------------------
+@app.get("/api/system")
+def system(_=Depends(auth.require_admin)):
+    """Metrik server: Mbps, CPU, RAM, storage — realtime dari /proc."""
+    return sysinfo.system_stats(config.INSTANCES_DIR)
 
 
 # --- instances -----------------------------------------------------------------

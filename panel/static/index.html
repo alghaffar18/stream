@@ -87,6 +87,40 @@
         </div>
       </div>
 
+      <!-- Statistik server (mbps/cpu/ram/storage realtime) -->
+      <div class="rounded-2xl border border-white/10 bg-white/5 p-4 backdrop-blur">
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-9 h-9 rounded-xl bg-emerald-500/10 grid place-items-center shrink-0"><i data-lucide="arrow-up-down" class="w-4 h-4 text-emerald-400"></i></div>
+            <div class="min-w-0">
+              <p class="text-[10px] uppercase tracking-wide text-slate-500">Bandwidth</p>
+              <p class="text-sm font-semibold tabular-nums truncate"><span id="sys-up" class="text-emerald-300">↑ 0.0</span> <span id="sys-down" class="text-sky-300">↓ 0.0</span> <span class="text-slate-500 text-[10px]">Mbps</span></p>
+            </div>
+          </div>
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-9 h-9 rounded-xl bg-sky-500/10 grid place-items-center shrink-0"><i data-lucide="cpu" class="w-4 h-4 text-sky-400"></i></div>
+            <div class="min-w-0">
+              <p class="text-[10px] uppercase tracking-wide text-slate-500">CPU</p>
+              <p class="text-sm font-semibold tabular-nums"><span id="sys-cpu">0.0</span><span class="text-slate-500 text-[10px]">%</span></p>
+            </div>
+          </div>
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-9 h-9 rounded-xl bg-amber-500/10 grid place-items-center shrink-0"><i data-lucide="memory-stick" class="w-4 h-4 text-amber-400"></i></div>
+            <div class="min-w-0">
+              <p class="text-[10px] uppercase tracking-wide text-slate-500">RAM</p>
+              <p class="text-sm font-semibold tabular-nums"><span id="sys-mem">0.0</span><span class="text-slate-500 text-[10px]">% · <span id="sys-mem-gb">–</span></span></p>
+            </div>
+          </div>
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-9 h-9 rounded-xl bg-violet-500/10 grid place-items-center shrink-0"><i data-lucide="hard-drive" class="w-4 h-4 text-violet-400"></i></div>
+            <div class="min-w-0">
+              <p class="text-[10px] uppercase tracking-wide text-slate-500">Storage</p>
+              <p class="text-sm font-semibold tabular-nums"><span id="sys-disk">0.0</span><span class="text-slate-500 text-[10px]">% · <span id="sys-disk-gb">–</span></span></p>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- Peringatan lingkungan -->
       <div id="env-warnings" class="hidden rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200"></div>
 

@@ -38,14 +38,14 @@ function showView(v) {
   for (const id of ["view-setup", "view-login", "view-dash"])
     $("#" + id).classList.toggle("hidden", id !== "view-" + v);
   $("#btn-logout").classList.toggle("hidden", v !== "dash");
-  if (v === "dash") { loadEnv(); loadInstances(); startPoll(); }
+  if (v === "dash") { loadEnv(); loadInstances(); loadSystem(); startPoll(); }
   else stopPoll();
   lucide.createIcons();
 }
 
 function startPoll() {
   stopPoll();
-  pollTimer = setInterval(loadInstances, 5000);
+  pollTimer = setInterval(() => { loadInstances(); loadSystem(); }, 5000);
 }
 function stopPoll() { if (pollTimer) clearInterval(pollTimer); pollTimer = null; }
 
@@ -94,6 +94,34 @@ async function loadEnv() {
   } catch (e) {}
 }
 
+/* ---------- system stats ---------- */
+function fmtGb(b) {
+  if (!b) return "–";
+  return (b / (1 << 30)).toFixed(1) + "G";
+}
+
+async function loadSystem() {
+  try {
+    const s = await api("/system");
+    $("#sys-up").textContent = "↑ " + (s.upload_mbps || 0).toFixed(1);
+    $("#sys-down").textContent = "↓ " + (s.download_mbps || 0).toFixed(1);
+    const cpu = $("#sys-cpu");
+    cpu.textContent = (s.cpu_percent || 0).toFixed(1);
+    cpu.parentElement.classList.toggle("text-rose-300", s.cpu_percent >= 85);
+    cpu.parentElement.classList.toggle("text-amber-300", s.cpu_percent >= 60 && s.cpu_percent < 85);
+    const mem = $("#sys-mem");
+    mem.textContent = (s.mem_percent || 0).toFixed(1);
+    mem.parentElement.classList.toggle("text-rose-300", s.mem_percent >= 90);
+    mem.parentElement.classList.toggle("text-amber-300", s.mem_percent >= 75 && s.mem_percent < 90);
+    $("#sys-mem-gb").textContent = fmtGb(s.mem_used) + "/" + fmtGb(s.mem_total);
+    const dk = $("#sys-disk");
+    dk.textContent = (s.disk_percent || 0).toFixed(1);
+    dk.parentElement.classList.toggle("text-rose-300", s.disk_percent >= 90);
+    dk.parentElement.classList.toggle("text-amber-300", s.disk_percent >= 75 && s.disk_percent < 90);
+    $("#sys-disk-gb").textContent = fmtGb(s.disk_used) + "/" + fmtGb(s.disk_total);
+  } catch (e) {}
+}
+
 /* ---------- instances ---------- */
 function fmtUptime(ms) {
   if (!ms) return "-";
@@ -126,6 +154,22 @@ function typeBadge(t) {
     : '<span class="px-2 py-0.5 rounded-full border text-[10px] font-semibold bg-sky-500/15 text-sky-300 border-sky-500/30"><i data-lucide="key-round" class="w-2.5 h-2.5 inline -mt-0.5"></i> BIASA</span>';
 }
 
+function quotaChip(r) {
+  // Info "token" (unit kuota YouTube harian) milik instance ini — dibaca panel
+  // dari DB instance. Tampil hanya untuk tipe YouTube API / bila ada pemakaian.
+  const q = r.quota;
+  if (!q || (r.instance_type !== "yt" && !q.used)) return "";
+  const pct = q.limit ? (q.used / q.limit * 100) : 0;
+  const cls = pct >= 90 ? "text-rose-300 border-rose-500/30 bg-rose-500/10"
+    : pct >= 70 ? "text-amber-300 border-amber-500/30 bg-amber-500/10"
+    : "text-fuchsia-300/90 border-fuchsia-500/20 bg-fuchsia-500/10";
+  const proj = Object.entries(q.projects || {})
+    .map(([k, v]) => `${k}: ${v.toLocaleString("id-ID")}`).join("\n");
+  return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-sans font-medium ${cls}"
+    title="Kuota YouTube API instance ini hari ini (reset 00:00 Pacific)${proj ? "\n" + proj : ""}">
+    <i data-lucide="gauge" class="w-2.5 h-2.5"></i> token ${q.used.toLocaleString("id-ID")}/${q.limit.toLocaleString("id-ID")}</span>`;
+}
+
 function dnsPill(d) {
   if (!d) return `<span class="text-[11px] text-slate-600">DNS cek…</span>`;
   if (d.match) return `<span class="px-2 py-0.5 rounded-full border text-[10px] font-medium bg-emerald-500/15 text-emerald-300 border-emerald-500/30" title="${esc(d.domain_ip)}">DNS OK</span>`;
@@ -147,6 +191,7 @@ function instCard(r) {
         </div>
         <div class="text-[11px] text-slate-500 font-mono mt-1.5">
           ${r.domain ? esc(r.domain) : "tanpa domain"} · port ${r.port} · up ${up} · ${fmtMem(st.memory)}
+          ${quotaChip(r)}
         </div>
         <a href="${esc(r.url)}" target="_blank" class="inline-flex items-center gap-1.5 text-xs text-sky-400 hover:text-sky-300 mt-1.5 font-mono break-all">
           ${esc(r.url)} <i data-lucide="external-link" class="w-3 h-3 shrink-0"></i>

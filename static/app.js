@@ -373,10 +373,9 @@ function startPolling() {
 
 async function refreshData() {
   try {
-    const [videos, streams, playlists, stat, yt, ups] = await Promise.all([
+    const [videos, streams, playlists, yt, ups] = await Promise.all([
       api('/videos'), api('/streams'),
       api('/playlists').catch(() => []),
-      api('/stats').catch(() => null),
       api('/youtube/status').catch(() => null),
       api('/youtube/uploads').catch(() => null),
     ]);
@@ -404,7 +403,6 @@ async function refreshData() {
         .then((b) => { (state.ytBroadcasts = state.ytBroadcasts || {})[first.id] = b; })
         .catch(() => {});
     }
-    if (stat) updateNetPill(stat);
     renderStats();
     renderStreams();
     renderPlaylists();
@@ -413,65 +411,6 @@ async function refreshData() {
     checkPendingRenames();
   } catch (e) {
     // diam-diam saat polling; tampilkan hanya jika aksi pengguna
-  }
-}
-
-function updateNetPill(stat) {
-  const up = $('#net-up');
-  if (up && typeof stat.upload_mbps === 'number') up.textContent = stat.upload_mbps.toFixed(1);
-
-  const cpu = $('#cpu-val');
-  if (cpu && typeof stat.cpu_percent === 'number') {
-    cpu.textContent = stat.cpu_percent.toFixed(1);
-    const pill = $('#cpu-pill');
-    if (pill) {
-      pill.classList.toggle('text-rose-300', stat.cpu_percent >= 85);
-      pill.classList.toggle('text-amber-300', stat.cpu_percent >= 60 && stat.cpu_percent < 85);
-    }
-    if (typeof stat.cpu_cores === 'number') {
-      pill && pill.setAttribute('title', `Penggunaan CPU server (${stat.cpu_cores} core)`);
-    }
-  }
-
-  const mem = $('#mem-val');
-  if (mem && typeof stat.mem_percent === 'number') {
-    mem.textContent = stat.mem_percent.toFixed(1);
-    const pill = $('#mem-pill');
-    if (pill) {
-      pill.classList.toggle('text-rose-300', stat.mem_percent >= 90);
-      pill.classList.toggle('text-amber-300', stat.mem_percent >= 75 && stat.mem_percent < 90);
-      if (typeof stat.mem_used === 'number' && typeof stat.mem_total === 'number') {
-        pill.setAttribute('title', `Penggunaan RAM server (${fmtBytes(stat.mem_used)} / ${fmtBytes(stat.mem_total)})`);
-      }
-    }
-  }
-
-  const dUsed = $('#disk-used');
-  const dTotal = $('#disk-total');
-  if (dUsed && typeof stat.disk_used === 'number') dUsed.textContent = fmtBytes(stat.disk_used);
-  if (dTotal && typeof stat.disk_total === 'number') dTotal.textContent = fmtBytes(stat.disk_total);
-  if (typeof stat.disk_percent === 'number') {
-    const pill = $('#disk-pill');
-    if (pill) {
-      pill.classList.toggle('text-rose-300', stat.disk_percent >= 90);
-      pill.classList.toggle('text-amber-300', stat.disk_percent >= 75 && stat.disk_percent < 90);
-      pill.setAttribute('title', `Penggunaan storage server (${stat.disk_percent.toFixed(1)}% terpakai)`);
-    }
-  }
-
-  const qv = $('#quota-val');
-  if (qv && typeof stat.yt_quota_used === 'number') {
-    qv.textContent = stat.yt_quota_used.toLocaleString('id-ID');
-    const qt = $('#quota-total');
-    if (qt && typeof stat.yt_quota_limit === 'number') qt.textContent = stat.yt_quota_limit.toLocaleString('id-ID');
-    const pill = $('#quota-pill');
-    if (pill && typeof stat.yt_quota_percent === 'number') {
-      pill.classList.toggle('text-rose-300', stat.yt_quota_percent >= 90 || !!stat.yt_quota_blocked);
-      pill.classList.toggle('text-amber-300', !stat.yt_quota_blocked && stat.yt_quota_percent >= 70 && stat.yt_quota_percent < 90);
-      pill.setAttribute('title', stat.yt_quota_blocked
-        ? 'Kuota YouTube API HARIAN HABIS — semua call API dihentikan sampai reset 00:00 Pacific'
-        : `Kuota YouTube API hari ini: ${stat.yt_quota_used.toLocaleString('id-ID')} / ${(stat.yt_quota_limit || 0).toLocaleString('id-ID')} unit (${stat.yt_quota_percent.toFixed(1)}%) — reset 00:00 Pacific`);
-    }
   }
 }
 
@@ -509,8 +448,6 @@ function renderYouTubePill() {
   const yt = state.youtube;
   if (!ytApiEnabled()) {
     pill.classList.add('hidden');
-    const qp = $('#quota-pill');
-    if (qp) qp.classList.add('hidden');
     return;
   }
   const accounts = (yt && yt.accounts) || [];
@@ -986,6 +923,7 @@ function renderVideoCard(v) {
         ${ready ? `<button class="btn-icon" title="Putar" data-action="video-play" data-id="${v.id}"><i data-lucide="play" class="w-4 h-4"></i></button>` : ''}
         ${ready && !isAudio && ytApiEnabled() ? `<button class="btn-icon text-rose-400" title="Upload ke YouTube" data-action="video-ytupload" data-id="${v.id}"><i data-lucide="youtube" class="w-4 h-4"></i></button>` : ''}
         ${ready ? `<button class="btn-icon" title="Download" data-action="video-download" data-id="${v.id}"><i data-lucide="download" class="w-4 h-4"></i></button>` : ''}
+        ${v.status === 'processing' ? `<button class="btn-icon text-amber-400" title="Batalkan render" data-action="render-cancel" data-id="${v.id}"><i data-lucide="x-circle" class="w-4 h-4"></i></button>` : ''}
         <button class="btn-icon" title="Hapus" data-action="video-delete" data-id="${v.id}"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
       </div>
     </div>
@@ -1351,6 +1289,13 @@ async function handleAction(action, id) {
         break;
       case 'video-download':
         downloadMedia(video);
+        break;
+      case 'render-cancel':
+        confirmModal('Batalkan Render', `Batalkan render "${video ? video.display_name : ''}"? File parsial akan dihapus.`, async () => {
+          await api(`/videos/${id}`, { method: 'DELETE' });
+          toast('Render dibatalkan.', 'info');
+          refreshData();
+        });
         break;
       case 'video-play':
         openPlayModal(video);
