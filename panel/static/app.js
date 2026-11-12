@@ -7,7 +7,6 @@ let editId = null;
 let editType = "biasa";
 let createType = "biasa";
 let instCache = [];
-let adoptCache = [];
 
 function toast(msg, ok = true) {
   const t = $("#toast");
@@ -39,7 +38,7 @@ function showView(v) {
   for (const id of ["view-setup", "view-login", "view-dash"])
     $("#" + id).classList.toggle("hidden", id !== "view-" + v);
   $("#btn-logout").classList.toggle("hidden", v !== "dash");
-  if (v === "dash") { loadEnv(); loadInstances(); loadSystem(); loadAdoptable(); startPoll(); }
+  if (v === "dash") { loadEnv(); loadInstances(); loadSystem(); startPoll(); }
   else stopPoll();
   lucide.createIcons();
 }
@@ -248,49 +247,6 @@ async function loadInstances() {
   });
 }
 
-/* ---------- adopsi ---------- */
-async function loadAdoptable() {
-  try {
-    adoptCache = (await api("/adoptable")).processes || [];
-  } catch (e) { return; }
-  $("#btn-adopt").classList.toggle("hidden", !adoptCache.length);
-  $("#adopt-count").textContent = adoptCache.length || "";
-}
-
-window.openAdopt = () => {
-  $("#adopt-body").innerHTML = adoptCache.map((p, i) => `
-    <div class="rounded-xl border border-white/10 bg-white/[.03] p-4 space-y-3">
-      <div class="flex items-center gap-2 flex-wrap">
-        <span class="chip bg-emerald-500/15 text-emerald-300 border-emerald-500/30"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400 dot-pulse"></span> online</span>
-        <span class="font-mono text-xs text-slate-300">${esc(p.pm2_name)}</span>
-        <span class="text-[11px] text-slate-500 font-mono">port ${p.port || "?"}</span>
-        ${p.yt_enabled ? '<span class="chip bg-rose-500/15 text-rose-300 border-rose-500/30"><i data-lucide="youtube" class="w-2.5 h-2.5"></i> YT API</span>' : '<span class="chip bg-sky-500/15 text-sky-300 border-sky-500/30">BIASA</span>'}
-      </div>
-      <div class="text-[11px] text-slate-500 font-mono break-all">data: ${esc(p.data_dir)}</div>
-      <div class="grid sm:grid-cols-[1fr_1fr_auto] gap-2">
-        <input id="adopt-name-${i}" value="${esc(p.suggested_name)}" placeholder="nama instance" class="input !py-2 text-sm" />
-        <input id="adopt-domain-${i}" placeholder="domain (opsional)" class="input !py-2 text-sm" />
-        <button onclick="doAdopt(${i})" class="btn-primary btn-emerald !py-2 px-4 text-sm flex items-center gap-1.5"><i data-lucide="package-open" class="w-3.5 h-3.5"></i> Adopsi</button>
-      </div>
-    </div>`).join("");
-  $("#modal-adopt").classList.remove("hidden");
-  lucide.createIcons();
-};
-
-window.doAdopt = async (i) => {
-  const p = adoptCache[i];
-  const name = $(`#adopt-name-${i}`).value.trim();
-  const domain = $(`#adopt-domain-${i}`).value.trim();
-  if (!name) { toast("Nama instance wajib diisi.", false); return; }
-  if (!confirm(`Adopsi "${p.pm2_name}" sebagai instance "${name}"?\n\nProses di-restart sebentar — stream yang sedang live terputus beberapa detik.`)) return;
-  try {
-    const r = await api("/adopt", { method: "POST", body: JSON.stringify({ pm2_name: p.pm2_name, name, domain }) });
-    toast(`"${r.instance.name}" diadopsi — ${r.instance.url}`);
-  } catch (e) { toast(e.message, false); }
-  loadAdoptable().then(() => { if (!adoptCache.length) $("#modal-adopt").classList.add("hidden"); else openAdopt(); });
-  loadInstances();
-};
-
 /* ---------- actions ---------- */
 window.instAction = async (id, action) => {
   try {
@@ -457,10 +413,7 @@ $("#form-create").addEventListener("submit", async (e) => {
   loadInstances();
 });
 
-$("#btn-refresh").addEventListener("click", () => { loadInstances(); loadAdoptable(); });
-$("#btn-adopt").addEventListener("click", openAdopt);
-$("#btn-close-adopt").addEventListener("click", () => $("#modal-adopt").classList.add("hidden"));
-$("#modal-adopt").addEventListener("click", (e) => { if (e.target === $("#modal-adopt")) $("#modal-adopt").classList.add("hidden"); });
+$("#btn-refresh").addEventListener("click", loadInstances);
 $("#btn-logout").addEventListener("click", () => {
   token = ""; localStorage.removeItem("panel_token"); showView("login");
 });

@@ -6,7 +6,6 @@ dilakukan di dalam web UI masing-masing instance (sudah ada di Streambos).
 """
 import shutil
 import time
-from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
@@ -36,12 +35,6 @@ class InstanceIn(BaseModel):
 
 class ActionIn(BaseModel):
     action: str  # start | stop | restart | retry_caddy
-
-
-class AdoptIn(BaseModel):
-    pm2_name: str
-    name: str = Field(min_length=2, max_length=30)
-    domain: str | None = None
 
 
 class SettingsIn(BaseModel):
@@ -330,81 +323,6 @@ def delete_instance(inst_id: int, delete_data: bool = False,
         shutil.rmtree(config.INSTANCES_DIR / row["name"], ignore_errors=True)
     db.delete_instance(inst_id)
     return {"ok": True}
-
-
-@app.get("/api/adoptable")
-def list_adoptable(_=Depends(auth.require_admin)):
-    """Proses streambos* yang berjalan tapi belum terdaftar di panel."""
-    return {"processes": provision.adoptable()}
-
-
-@app.post("/api/adopt")
-def adopt_instance(payload: AdoptIn, _=Depends(auth.require_admin)):
-    """Daftarkan proses pm2 streambos* yang sudah berjalan sebagai instance panel.
-    Data dir proses dipetakan ke instances/<nama>/data via symlink; proses
-    dijalankan ulang lewat ecosystem panel (restart sebentar). Secret env
-    (mis. YT client secret) disalin dari env proses — tidak lewat browser."""
-    name = payload.name.strip().lower()
-    domain = (payload.domain or "").strip().lower()
-    if not provision.valid_name(name):
-        raise HTTPException(400, "Nama instance: huruf kecil/angka/strip, 2-30 karakter.")
-    if db.find_instance(name=name):
-        raise HTTPException(409, "Nama instance sudah dipakai.")
-    if domain:
-        if not provision.valid_domain(domain):
-            raise HTTPException(400, "Domain tidak valid (mis. tv2.example.com).")
-        owner = _domain_owner(domain)
-        if owner:
-            raise HTTPException(409, f"Domain sudah dipakai oleh {owner}.")
-        if domain in provision.caddy_configured_domains():
-            raise HTTPException(409, "Domain sudah dipakai site lain di Caddyfile.")
-
-    proc = next((p for p in provision.pm2_processes()
-                 if p.get("name") == payload.pm2_name), None)
-    if not proc:
-        raise HTTPException(404, "Proses PM2 tidak ditemukan (mungkin baru berhenti).")
-    port = provision.proc_port(proc)
-    if not port:
-        raise HTTPException(400, "Port proses tidak terdeteksi.")
-    env = proc.get("env") or {}
-    data_dir = Path(env.get("STREAMBOS_DATA_DIR") or (Path(proc.get("cwd") or ".") / "data"))
-    if not data_dir.exists():
-        raise HTTPException(400, f"Data dir proses tidak ditemukan: {data_dir}")
-
-    std_data = config.INSTANCES_DIR / name / "data"
-    if data_dir.resolve() != std_data.resolve():
-        std_data.parent.mkdir(parents=True, exist_ok=True)
-        if std_data.is_symlink():
-            if std_data.resolve() != data_dir.resolve():
-                raise HTTPException(409, f"{std_data} sudah menunjuk lokasi lain.")
-        elif std_data.exists():
-            if std_data.is_dir() and not any(std_data.iterdir()):
-                std_data.rmdir()
-                std_data.symlink_to(data_dir)
-            else:
-                raise HTTPException(409, f"{std_data} sudah ada dan tidak kosong.")
-        else:
-            std_data.symlink_to(data_dir)
-
-    yt_on = env.get("YOUTUBE_API_ENABLED", "1") not in ("0", "false", "False", "no")
-    inst_env = {
-        "instance_type": "yt" if yt_on else "biasa",
-        "yt_client_id": env.get("YOUTUBE_CLIENT_ID", ""),
-        "yt_client_secret": env.get("YOUTUBE_CLIENT_SECRET", ""),
-    }
-    provision.pm2_action(payload.pm2_name, "delete")
-    ok, out = provision.pm2_start(name, domain, port, inst_env)
-    if not ok:
-        raise HTTPException(500, f"Proses dilepas tapi gagal start ulang: {out[:300]}")
-    caddy_ok, caddy_msg = (False, "")
-    if domain:
-        if provision.caddy_available():
-            caddy_ok, caddy_msg = provision.write_site(name, domain, port)
-    inst_id = db.add_instance(name, domain or None, port, caddy_ok,
-                              inst_env["instance_type"], inst_env["yt_client_id"],
-                              inst_env["yt_client_secret"])
-    return {"instance": _instance_dict(db.get_instance(inst_id), provision.pm2_statuses()),
-            "caddy_ok": caddy_ok, "caddy_msg": caddy_msg}
 
 
 @app.get("/api/instances/{inst_id}/logs")
