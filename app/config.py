@@ -134,10 +134,16 @@ YT_AUTOSTOP_GUARD = os.getenv("YT_AUTOSTOP_GUARD", "1") not in ("0", "false", "n
 YT_AUTOSTOP_OFF_SECONDS = int(os.getenv("YT_AUTOSTOP_OFF_SECONDS", "30"))
 YT_AUTOSTOP_ON_STABLE_SECONDS = int(os.getenv("YT_AUTOSTOP_ON_STABLE_SECONDS", "120"))
 
-# Pembatas laju upload video (Mbps) agar tidak merebut uplink push RTMP.
-# Saat ADA stream live -> YT_UPLOAD_LIVE_MBPS (default 30); saat tidak ada
-# yang live -> YT_UPLOAD_MBPS (default 0 = tanpa batas). Nilai dievaluasi
-# ulang per potongan data, jadi upload beradaptasi saat stream mulai/berhenti.
+# Pembatas laju upload video — ADAPTIF terhadap sisa uplink.
+# Saat ada stream live, target = (kapasitas uplink yang teramati) − (laju
+# stream saat ini) − headroom YT_UPLOAD_MARGIN_PCT, floor YT_UPLOAD_MIN_MBPS.
+# Kapasitas uplink dipelajari otomatis dari laju maksimal TX kartu jaringan
+# yang pernah teramati (YT_UPLOAD_UPLINK_MBPS hanya tebakan awal/prior).
+# Saat tidak ada yang live -> YT_UPLOAD_MBPS (0 = tanpa batas).
+# YT_UPLOAD_LIVE_MBPS hanya dipakai bila counter NIC tidak terbaca (non-Linux).
+YT_UPLOAD_UPLINK_MBPS = float(os.getenv("YT_UPLOAD_UPLINK_MBPS", "100"))
+YT_UPLOAD_MARGIN_PCT = float(os.getenv("YT_UPLOAD_MARGIN_PCT", "15"))
+YT_UPLOAD_MIN_MBPS = float(os.getenv("YT_UPLOAD_MIN_MBPS", "5"))
 YT_UPLOAD_LIVE_MBPS = float(os.getenv("YT_UPLOAD_LIVE_MBPS", "30"))
 YT_UPLOAD_MBPS = float(os.getenv("YT_UPLOAD_MBPS", "0"))
 
