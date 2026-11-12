@@ -10,13 +10,14 @@ sesi dibuat — sesuai penghitungan Google untuk call insert). Kuota dicatat
 per-client_id sehingga upload lewat project OAuth kedua tidak mengotori
 penghitung project streaming.
 
-Laju dibatasi adaptif (_Pacer + _NetMeter): saat ada stream live, target
-laju = kapasitas uplink teramati − laju stream saat ini − headroom, sehingga
-upload hanya memakai bandwidth yang benar-benar kosong dan mengikuti naik/
-turunnya kebutuhan siaran. Kapasitas uplink dipelajari dari laju maksimal
-NIC yang pernah tercatat (bukan angka mati). Saat idle -> tanpa batas
-(config.YT_UPLOAD_MBPS). Bila counter NIC tak terbaca, fallback ke
-config.YT_UPLOAD_LIVE_MBPS.
+Laju dibatasi adaptif (_Pacer + _NetMeter) berdasar traffic NIC terukur —
+bukan status stream di DB instance ini — sehingga stream dari INSTANCE
+LAIN maupun proses server apa pun ikut diperhitungkan. Uplink praktis
+kosong (<2 Mbps traffic lain) -> tanpa batas; ada traffic lain -> target =
+peak teramati ×(1−margin) − traffic lain. Kapasitas uplink dipelajari dari
+laju maksimal NIC yang pernah tercatat (bukan angka mati). Bila counter
+NIC tak terbaca, fallback ke cap tetap YT_UPLOAD_LIVE_MBPS saat stream
+sendiri live.
 """
 import os
 import re
@@ -124,10 +125,12 @@ class _NetMeter:
         self.peak = max(1.0, config.YT_UPLOAD_UPLINK_MBPS)
         self._t = self._tx = self._own = None
 
-    def target_mbps(self, own_bytes: int, live: bool) -> float | None:
-        """Mbps target untuk pacer; None bila NIC tak terbaca (fallback cap)."""
-        if not live:
-            return config.YT_UPLOAD_MBPS
+    def target_mbps(self, own_bytes: int) -> float | None:
+        """Mbps target untuk pacer; None bila NIC tak terbaca (fallback cap).
+
+        Keputusan murni dari traffic terukur — bukan status stream di DB
+        instance ini — sehingga stream/aktivitas instance LAIN dan proses
+        server mana pun ikut diperhitungkan otomatis."""
         now = time.monotonic()
         tx = _nic_tx_bytes(self.iface)
         t0, tx0, own0 = self._t, self._tx, self._own
@@ -140,8 +143,10 @@ class _NetMeter:
         nic = (tx - tx0) * 8 / dt / 1e6
         own = (own_bytes - own0) * 8 / dt / 1e6
         self.peak = max(self.peak, nic)
-        stream = max(0.0, nic - own)
-        spare = self.peak * (1 - config.YT_UPLOAD_MARGIN_PCT / 100) - stream
+        other = max(0.0, nic - own)
+        if other < 2.0:                    # uplink praktis kosong -> lepas
+            return config.YT_UPLOAD_MBPS
+        spare = self.peak * (1 - config.YT_UPLOAD_MARGIN_PCT / 100) - other
         return max(config.YT_UPLOAD_MIN_MBPS, spare * 1.05)
 
 
@@ -347,12 +352,14 @@ def _worker(upload_id: int) -> None:
                     _cancel.discard(upload_id)
                     _set(row, db, status="cancelled")
                     return
-                live = db.query(models.Stream.id).filter(
-                    models.Stream.status == "running").count()
-                target = meter.target_mbps(sent, bool(live))
-                # None = counter NIC tak terbaca -> fallback cap tetap.
-                pacer.set_mbps(
-                    config.YT_UPLOAD_LIVE_MBPS if target is None else target)
+                target = meter.target_mbps(sent)
+                if target is None:
+                    # NIC tak terbaca -> fallback: jatai bila stream sendiri live.
+                    live = db.query(models.Stream.id).filter(
+                        models.Stream.status == "running").count()
+                    target = (config.YT_UPLOAD_LIVE_MBPS if live
+                              else config.YT_UPLOAD_MBPS)
+                pacer.set_mbps(target)
                 chunk = fh.read(CHUNK)
                 if not chunk:
                     break
