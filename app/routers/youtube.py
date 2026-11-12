@@ -5,6 +5,7 @@ OAuth di Google Cloud Console).
 Callback OAuth sengaja TANPA auth bearer — Google melakukan redirect browser ke
 sini; perlindungan CSRF lewat parameter `state` acak sekali-pakai.
 """
+import json
 import os
 from datetime import datetime
 
@@ -27,6 +28,10 @@ def _require_enabled() -> None:
 
 
 def _account_dict(yt: models.YouTubeSettings) -> dict:
+    try:
+        defaults = json.loads(yt.upload_defaults or "{}") or {}
+    except Exception:
+        defaults = {}
     return {
         "id": yt.id,
         "channel_id": yt.channel_id or "",
@@ -34,6 +39,7 @@ def _account_dict(yt: models.YouTubeSettings) -> dict:
         "channel_thumbnail": yt.channel_thumbnail or "",
         "connected_at": iso_z(yt.connected_at),
         "scopes": yt.scopes or "",
+        "upload_defaults": defaults,
     }
 
 
@@ -280,6 +286,25 @@ def list_uploads(db: Session = Depends(get_db),
             "blocked": youtube_api.quota_blocked(cid),
         }
     return {"items": [_upload_dict(db, u) for u in rows], "quota": quota}
+
+
+@router.patch("/accounts/{account_id}/upload-defaults")
+def save_upload_defaults(account_id: int, payload: schemas.YouTubeUploadDefaults,
+                         db: Session = Depends(get_db),
+                         user=Depends(security.get_current_user)):
+    """Simpan default form upload (deskripsi/tags/privasi) per channel."""
+    _require_enabled()
+    acct = youtube_api.get_account(db, account_id)
+    if not acct:
+        raise HTTPException(404, "Akun tidak ditemukan.")
+    acct.upload_defaults = json.dumps({
+        "description": payload.description.strip(),
+        "tags": payload.tags.strip(),
+        "privacy": payload.privacy,
+    })
+    acct.updated_at = datetime.utcnow()
+    db.commit()
+    return {"ok": True, "upload_defaults": json.loads(acct.upload_defaults)}
 
 
 @router.delete("/uploads/{upload_id}")

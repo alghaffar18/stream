@@ -222,3 +222,5 @@ class YouTubeSettings(Base):
     # Identitas untuk halaman legal yang di-generate otomatis.
     app_name = Column(String(120), default="Streambos")
     contact_email = Column(String(255), default="")
+    # Default form upload video per channel: JSON {description, tags, privacy}.
+    upload_defaults = Column(Text, default="")

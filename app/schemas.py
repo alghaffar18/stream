@@ -132,3 +132,10 @@ class YouTubeUploadCreate(BaseModel):
     description: str = Field(default="", max_length=5000)
     privacy: str = Field(default="unlisted", pattern="^(public|unlisted|private)$")
     tags: str = Field(default="", max_length=500)      # comma-separated
+
+
+class YouTubeUploadDefaults(BaseModel):
+    """Default form upload yang disimpan per channel."""
+    description: str = Field(default="", max_length=5000)
+    privacy: str = Field(default="unlisted", pattern="^(public|unlisted|private)$")
+    tags: str = Field(default="", max_length=500)

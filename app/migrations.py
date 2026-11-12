@@ -37,6 +37,7 @@ _NEW_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("public_url", "TEXT DEFAULT ''"),
         ("app_name", "VARCHAR(120) DEFAULT 'Streambos'"),
         ("contact_email", "VARCHAR(255) DEFAULT ''"),
+        ("upload_defaults", "TEXT DEFAULT ''"),
     ],
 }
 

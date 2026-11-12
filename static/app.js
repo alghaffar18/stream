@@ -1105,44 +1105,68 @@ function openYtUploadModal(v) {
         <i data-lucide="info" class="w-3.5 h-3.5 shrink-0 mt-0.5"></i>
         Upload memakai 1.600 unit kuota per video dan berjalan di latar — progres terlihat di tab Render. File besar dilanjutkan otomatis bila terputus.
       </p>
+      <label class="flex items-center gap-2 text-xs text-slate-400 cursor-pointer select-none">
+        <input type="checkbox" id="ytu-save-def" class="rounded accent-brand-500" />
+        Jadikan deskripsi, tags &amp; privasi sebagai default channel ini
+      </label>
       <div class="flex justify-end gap-2">
         <button type="button" class="btn-ghost" data-close="1">Batal</button>
         <button type="submit" class="btn-primary"><i data-lucide="youtube" class="w-4 h-4"></i> Upload</button>
       </div>
     </form>`, { size: 'max-w-md' });
 
+  const acctSel = $('#ytu-account');
+  // Isi form dari default channel (tersimpan di server). prefer='account'
+  // dipakai saat user ganti channel: hanya ditimpa bila channel itu punya
+  // default tersimpan — isian yang sudah diketik tidak dihapus.
+  const fillDefaults = (prefer) => {
+    const a = accs.find((x) => String(x.id) === acctSel.value) || {};
+    const d = a.upload_defaults || {};
+    let last = {};
+    try { last = JSON.parse(localStorage.getItem('streambos_ytu_defaults') || '{}'); } catch { /* abaikan */ }
+    if (prefer === 'account' && !(d.description || d.tags || d.privacy)) return;
+    $('#ytu-desc').value = d.description || last.description || '';
+    $('#ytu-tags').value = d.tags || last.tags || '';
+    if (d.privacy || last.privacy) $('#ytu-privacy').value = d.privacy || last.privacy;
+  };
   const updQuota = () => {
     const el = $('#ytu-quota');
-    const q = state.ytUploadQuota && state.ytUploadQuota[$('#ytu-account').value];
+    const q = state.ytUploadQuota && state.ytUploadQuota[acctSel.value];
     if (el && q) {
       el.innerHTML = `Kuota project ${escapeHtml(q.client_tail)} hari ini: <b class="${q.blocked ? 'text-rose-300' : 'text-slate-300'}">${(q.used || 0).toLocaleString('id-ID')}</b> / ${(q.limit || 0).toLocaleString('id-ID')}${q.blocked ? ' — HABIS' : ''}`;
     } else if (el) el.textContent = '';
   };
-  $('#ytu-account').addEventListener('change', updQuota);
+  acctSel.addEventListener('change', () => { fillDefaults('account'); updQuota(); });
+  try {
+    const last = JSON.parse(localStorage.getItem('streambos_ytu_defaults') || '{}');
+    if (last.account_id && accs.some((a) => String(a.id) === last.account_id)) acctSel.value = last.account_id;
+  } catch { /* abaikan */ }
+  fillDefaults('open');
   updQuota();
 
   $('#ytu-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const btn = e.target.querySelector('button[type="submit"]');
     btn.disabled = true;
+    const account_id = parseInt(acctSel.value, 10) || null;
+    const desc = $('#ytu-desc').value.trim();
+    const tags = $('#ytu-tags').value.trim();
+    const privacy = $('#ytu-privacy').value;
     try {
       await api('/youtube/uploads', {
         method: 'POST',
-        body: {
-          video_id: v.id,
-          account_id: parseInt($('#ytu-account').value, 10) || null,
-          title: $('#ytu-title').value.trim(),
-          description: $('#ytu-desc').value.trim(),
-          privacy: $('#ytu-privacy').value,
-          tags: $('#ytu-tags').value.trim(),
-        },
+        body: { video_id: v.id, account_id, title: $('#ytu-title').value.trim(),
+                description: desc, privacy, tags },
       });
       localStorage.setItem('streambos_ytu_defaults', JSON.stringify({
-        account_id: $('#ytu-account').value,
-        description: $('#ytu-desc').value.trim(),
-        tags: $('#ytu-tags').value.trim(),
-        privacy: $('#ytu-privacy').value,
-      }));
+        account_id: acctSel.value, description: desc, tags, privacy }));
+      if ($('#ytu-save-def').checked && account_id) {
+        await api(`/youtube/accounts/${account_id}/upload-defaults`, {
+          method: 'PATCH', body: { description: desc, tags, privacy },
+        }).catch((err) => toast('Upload jalan, tapi default gagal disimpan: ' + err.message, 'warn'));
+        const a = accs.find((x) => x.id === account_id);
+        if (a) a.upload_defaults = { description: desc, tags, privacy };
+      }
       toast('Upload dimulai — pantau progresnya di tab Render.', 'success');
       closeModal();
       switchTab('render');
