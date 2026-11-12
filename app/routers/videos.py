@@ -54,38 +54,27 @@ def _media_type_for_ext(ext: str) -> str:
     return "audio" if (ext or "").lower() in config.AUDIO_EXT else "video"
 
 
-def _find_replace_target(db: Session, orig_name: str, ext: str):
-    """Cari media lama dengan nama file & ekstensi yang sama untuk diganti
-    isinya di tempat (in-place). Prioritas: media yang dipakai stream/playlist,
-    lalu yang terbaru. Mengembalikan kandidat (bisa berstatus non-ready —
-    caller yang memutuskan menolak) atau None bila tidak ada nama yang cocok."""
-    if not orig_name:
+def _name_conflict(db: Session, name: str):
+    """Media yang sudah memakai nama tampilan ini (case-insensitive)."""
+    if not name:
         return None
-    low = orig_name.lower()
-    rows = (
+    low = name.lower()
+    return (
         db.query(models.Video)
-        .filter(models.Video.ext == ext)
-        .filter(
-            (func.lower(models.Video.original_name) == low)
-            | (func.lower(models.Video.display_name) == low)
-        )
-        .order_by(models.Video.created_at.desc())
-        .all()
+        .filter(func.lower(models.Video.display_name) == low)
+        .first()
     )
-    if not rows:
-        return None
-    ready = [v for v in rows if v.status == "ready" and v.filename]
-    if not ready:
-        return rows[0]  # semua kandidat sibuk/rusak -> caller balas 409
-    used_ids = {
-        r[0]
-        for r in db.query(models.Stream.video_id)
-        .filter(models.Stream.video_id.isnot(None))
-        .all()
-    }
-    used_ids |= {r[0] for r in db.query(models.PlaylistItem.video_id).all()}
-    ready.sort(key=lambda v: v.id not in used_ids)  # stabil: tetap desc per grup
-    return ready[0]
+
+
+def _unique_display_name(db: Session, name: str) -> str:
+    """Bila nama sudah dipakai media lain, tambahkan " (2)", " (3)", dst
+    sebelum ekstensi hingga unik."""
+    stem, ext = os.path.splitext(name)
+    cand, n = name, 2
+    while _name_conflict(db, cand):
+        cand = f"{stem} ({n}){ext}"
+        n += 1
+    return cand
 
 
 async def _save_upload(file: UploadFile, dest: str) -> int:
@@ -237,7 +226,7 @@ def _gdrive_worker(video_id: int, url: str):
         video.filename = stored
         video.original_name = orig
         if not video.display_name or video.display_name == "Google Drive Video":
-            video.display_name = orig
+            video.display_name = _unique_display_name(db, orig)
         video.ext = ext
         video.media_type = _media_type_for_ext(ext)
         video.size = os.path.getsize(dest)
@@ -304,31 +293,19 @@ async def upload_video(
         )
     orig_name = os.path.basename(file.filename or "")
 
-    # Upload dengan nama file yang sama -> GANTI isi media lama di tempat.
-    # Ditulis ke file sementara lalu os.replace() atomik, jadi ffmpeg yang
-    # sedang me-loop file lama terus membaca inode lama: stream tidak putus.
-    existing = _find_replace_target(db, orig_name, ext)
+    # Nama yang sudah dipakai media lain -> TOLAK, paksa nama berbeda.
+    # (Dulu upload nama-sama diam-diam menimpa isi media lama — bahkan media
+    # yang sudah direname tetap terserap lewat original_name, sehingga
+    # "upload jz1 malah jadi jz5". Mengganti isi kini hanya bisa lewat
+    # tombol "Ganti Isi" eksplisit pada kartu media.)
+    existing = _name_conflict(db, orig_name)
     if existing is not None:
-        if existing.status != "ready" or not existing.filename:
-            raise HTTPException(
-                status_code=409,
-                detail=f'"{existing.display_name}" masih diproses. '
-                "Tunggu selesai lalu unggah ulang untuk mengganti isinya.",
-            )
-        fd, tmp = tempfile.mkstemp(dir=str(config.VIDEO_DIR), prefix=".up_", suffix=ext)
-        os.close(fd)
-        size = await _save_upload(file, tmp)
-        os.replace(tmp, os.path.join(str(config.VIDEO_DIR), existing.filename))
-        existing.size = size
-        existing.status = "processing"
-        existing.progress = 100
-        existing.error = ""
-        db.commit()
-        db.refresh(existing)
-        threading.Thread(target=_post_process, args=(existing.id,), daemon=True).start()
-        out = serialize_video(existing)
-        out["replaced"] = True
-        return out
+        raise HTTPException(
+            status_code=409,
+            detail=f'Nama "{existing.display_name}" sudah dipakai media lain. '
+            "Ganti nama file Anda lalu unggah ulang — atau bila memang ingin "
+            'memperbarui isinya, gunakan tombol "Ganti Isi" pada kartu media itu.',
+        )
 
     file_uid = uuid4().hex[:12]
     base = slugify(os.path.splitext(orig_name)[0])
@@ -380,6 +357,56 @@ def gdrive_video(
     db.refresh(video)
     threading.Thread(target=_gdrive_worker, args=(video.id, payload.url), daemon=True).start()
     return serialize_video(video)
+
+
+@router.post("/{video_id}/replace")
+async def replace_media_content(
+    video_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    user=Depends(security.get_current_user),
+):
+    """Ganti ISI file sebuah media yang dipilih secara eksplisit.
+
+    Nama tampilan, record, dan keanggotaan playlist/stream TIDAK berubah —
+    berguna untuk memperbarui konten media yang sudah dipakai tanpa
+    membongkarnya. Ditulis ke file sementara lalu os.replace() atomik; ffmpeg
+    yang sedang berjalan tetap memutar konten lama sampai di-restart.
+    """
+    video = db.get(models.Video, video_id)
+    if not video:
+        raise HTTPException(404, "Media tidak ditemukan.")
+    if video.status != "ready" or not video.filename:
+        raise HTTPException(
+            status_code=409,
+            detail=f'"{video.display_name}" masih diproses. Tunggu selesai.',
+        )
+    ext = (os.path.splitext(file.filename or "")[1] or "").lower()
+    if ext not in config.ALLOWED_EXT:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Ekstensi '{ext or '?'}' tidak didukung. Gunakan: {', '.join(sorted(config.ALLOWED_EXT))}",
+        )
+    if ext != video.ext:
+        raise HTTPException(
+            status_code=400,
+            detail=f'File harus berekstensi "{video.ext}" — "{video.display_name}" bertipe {video.ext}.',
+        )
+    fd, tmp = tempfile.mkstemp(dir=str(config.VIDEO_DIR), prefix=".up_", suffix=ext)
+    os.close(fd)
+    size = await _save_upload(file, tmp)
+    os.replace(tmp, os.path.join(str(config.VIDEO_DIR), video.filename))
+    video.size = size
+    video.original_name = os.path.basename(file.filename or video.original_name or "")
+    video.status = "processing"
+    video.progress = 100
+    video.error = ""
+    db.commit()
+    db.refresh(video)
+    threading.Thread(target=_post_process, args=(video.id,), daemon=True).start()
+    out = serialize_video(video)
+    out["replaced"] = True
+    return out
 
 
 @router.patch("/{video_id}")

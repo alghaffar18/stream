@@ -76,16 +76,35 @@ def serialize_stream(s: models.Stream) -> dict:
     }
 
 
-def _stream_sort_key(s: models.Stream):
-    """Urutan daftar stream: yang baru jalan di paling atas,
-    yang sudah lama/non-aktif di paling bawah."""
-    STATUS_PRIO = {"running": 0, "scheduled": 1}
-    p = STATUS_PRIO.get(s.status, 2)
+def _next_run_ts(s: models.Stream, now: datetime) -> float:
+    """Kapan stream ini LIVE berikutnya (epoch). Jadwal harian dihitung dari
+    daily_time (UTC) — hari ini bila masih di depan, besok bila sudah lewat.
+    inf bila tidak ada jadwal."""
+    if s.schedule_type == "daily" and s.daily_time:
+        try:
+            hh, mm = s.daily_time.split(":")
+            nxt = now.replace(hour=int(hh), minute=int(mm), second=0, microsecond=0)
+            if nxt <= now:
+                nxt += timedelta(days=1)
+            return nxt.timestamp()
+        except Exception:
+            pass
+    if s.start_at:
+        return s.start_at.timestamp()
+    return float("inf")
+
+
+def _stream_sort_key(s: models.Stream, now: datetime):
+    """Urutan daftar stream:
+    1. sedang LIVE — yang paling lama live (started_at tertua) paling atas;
+    2. terjadwal   — yang paling dekat mulai live-nya paling atas;
+    3. sisanya     — yang terbaru dibuat paling atas."""
     if s.status == "running":
-        # datetime.min.timestamp() crash di beberapa platform (mktime year 1)
-        # — stream yang baru distart sesaat punya started_at NULL -> paling atas.
-        return (p, -(s.started_at.timestamp() if s.started_at else float("inf")))
-    return (p, -(s.created_at.timestamp() if s.created_at else 0.0))
+        # started_at NULL = baru distart sesaat -> dianggap live paling baru.
+        return (0, s.started_at.timestamp() if s.started_at else float("inf"))
+    if s.status == "scheduled":
+        return (1, _next_run_ts(s, now))
+    return (2, -(s.created_at.timestamp() if s.created_at else 0.0))
 
 
 def _validate_schedule(schedule_type, start_at, daily_time, now):
@@ -170,7 +189,8 @@ def _resolve_source(db: Session, source_type: str, video_id, playlist_id) -> tup
 @router.get("")
 def list_streams(db: Session = Depends(get_db), user=Depends(security.get_current_user)):
     items = db.query(models.Stream).all()
-    items.sort(key=_stream_sort_key)
+    now = datetime.utcnow()
+    items.sort(key=lambda s: _stream_sort_key(s, now))
     return [serialize_stream(s) for s in items]
 
 
@@ -345,6 +365,29 @@ def remove_duration(
     s.duration_minutes = None
     s.stop_at = None
     s.auto_extend = False  # auto-extend hanya relevan bila ada durasi
+    db.commit()
+    db.refresh(s)
+    return serialize_stream(s)
+
+
+@router.post("/{stream_id}/toggle-extend")
+def toggle_auto_extend(
+    stream_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(security.get_current_user),
+):
+    """Nyalakan/matikan auto-extend (+1 jam bila masih ada penonton menjelang
+    deadline durasi). Aman diubah kapan saja — termasuk saat stream BERJALAN —
+    karena keputusan dibaca ulang dari DB saat job auto-stop terpicu."""
+    s = db.get(models.Stream, stream_id)
+    if not s:
+        raise HTTPException(404, "Stream tidak ditemukan.")
+    if not s.auto_extend and not s.duration_minutes:
+        raise HTTPException(
+            400,
+            "Auto-extend hanya berguna bila durasi diatur — stream ini sudah 24/7.",
+        )
+    s.auto_extend = not s.auto_extend
     db.commit()
     db.refresh(s)
     return serialize_stream(s)

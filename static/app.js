@@ -159,10 +159,10 @@ async function api(path, opts = {}) {
   return data;
 }
 
-function uploadVideoFile(file, onProgress) {
+function uploadVideoFile(file, onProgress, path = '/videos/upload') {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', API_BASE + '/videos/upload');
+    xhr.open('POST', API_BASE + path);
     if (state.token) xhr.setRequestHeader('Authorization', 'Bearer ' + state.token);
     xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(Math.round((e.loaded / e.total) * 100)); };
     xhr.onload = () => {
@@ -768,6 +768,7 @@ function renderStreamCard(s) {
       ${active
         ? `<button class="btn-danger flex-1 justify-center" data-action="stream-stop" data-id="${s.id}"><i data-lucide="square" class="w-4 h-4"></i> Stop</button>`
         : `<button class="btn-primary flex-1 justify-center" data-action="stream-start" data-id="${s.id}"><i data-lucide="play" class="w-4 h-4"></i> Mulai</button>`}
+      ${(s.duration_minutes && ytApiEnabled()) ? `<button class="btn-icon ${s.auto_extend ? 'bg-brand-500/15 text-brand-300' : ''}" title="${s.auto_extend ? 'Auto-extend +1 jam AKTIF — klik untuk matikan' : 'Nyalakan auto-extend +1 jam — siaran lanjut otomatis bila masih ada penonton saat durasi habis'}" data-action="stream-extend" data-id="${s.id}"><i data-lucide="clock-plus" class="w-4 h-4"></i></button>` : ''}
       ${s.duration_minutes ? `<button class="btn-icon" title="Hilangkan durasi → jadikan 24/7" data-action="stream-make247" data-id="${s.id}"><i data-lucide="infinity" class="w-4 h-4"></i></button>` : ''}
       <button class="btn-icon" title="Edit" data-action="stream-edit" data-id="${s.id}" ${(s.live || s.reconnecting) ? 'disabled' : ''}><i data-lucide="pencil" class="w-4 h-4"></i></button>
       <button class="btn-icon" title="Hapus" data-action="stream-delete" data-id="${s.id}"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
@@ -963,6 +964,7 @@ function renderVideoCard(v) {
       <div class="flex items-center gap-1.5 mt-3 pt-2 border-t border-white/5">
         ${primaryAction}
         ${!needRename && ready ? `<button class="btn-icon" title="Ganti nama" data-action="video-rename" data-id="${v.id}"><i data-lucide="pencil" class="w-4 h-4"></i></button>` : ''}
+        ${ready ? `<button class="btn-icon" title="Ganti isi file (nama & pemakaian tetap)" data-action="video-replace" data-id="${v.id}"><i data-lucide="refresh-cw" class="w-4 h-4"></i></button>` : ''}
         ${ready ? `<button class="btn-icon" title="Download" data-action="video-download" data-id="${v.id}"><i data-lucide="download" class="w-4 h-4"></i></button>` : ''}
         <button class="btn-icon" title="Hapus" data-action="video-delete" data-id="${v.id}"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
       </div>
@@ -1032,6 +1034,13 @@ async function handleAction(action, id) {
           { confirmText: 'Jadikan 24/7' },
         );
         break;
+      case 'stream-extend':
+        await api(`/streams/${id}/toggle-extend`, { method: 'POST' });
+        toast(stream && stream.auto_extend
+          ? 'Auto-extend +1 jam dimatikan.'
+          : 'Auto-extend +1 jam dinyalakan — siaran lanjut bila masih ada penonton.', 'success');
+        refreshData();
+        break;
       case 'stream-edit':
         openStreamModal(stream);
         break;
@@ -1054,6 +1063,9 @@ async function handleAction(action, id) {
       }
       case 'video-rename':
         openRenameModal(video);
+        break;
+      case 'video-replace':
+        openReplaceModal(video);
         break;
       case 'video-stream':
         openStreamModal(null, video);
@@ -1103,6 +1115,7 @@ function openUploadModal() {
         <div class="flex justify-between text-xs text-slate-400 mb-1"><span id="up-name" class="line-clamp-1"></span><span id="up-pct">0%</span></div>
         <div class="h-2 rounded-full bg-white/10 overflow-hidden"><div id="up-bar" class="h-full bg-gradient-to-r from-brand-500 to-violet-500 w-0 transition-all"></div></div>
         <p class="text-[11px] text-slate-500 mt-2">Setelah seluruh upload selesai, ganti nama setiap <b>video</b> sebelum streaming atau setiap <b>musik</b> sebelum dimasukkan ke playlist melalui tombol <b>Ganti Nama</b> pada kartu media.</p>
+        <p class="text-[11px] text-slate-500 mt-1.5">File dengan nama yang <b>sudah dipakai</b> media lain akan <b>ditolak</b> — gunakan nama berbeda, atau tombol <b>Ganti Isi</b> pada kartu untuk memperbarui kontennya.</p>
       </div>
     </div>`, { size: 'max-w-md' });
 
@@ -1194,6 +1207,46 @@ function openGDriveModal() {
     try { await copyText(saEmail); toast('Email service account disalin.', 'success'); }
     catch { toast('Salin manual: ' + saEmail, 'info'); }
   });
+}
+
+/* ----------------------------------------------------------------- replace modal */
+function openReplaceModal(video) {
+  if (!video) return;
+  openModal(`${modalHeader('Ganti Isi Media', `"${video.display_name}" — nama & pemakaian di playlist/stream tidak berubah.`)}
+    <div class="p-5 space-y-4">
+      <div class="text-[11px] text-slate-400 bg-white/5 rounded-lg p-2.5 flex gap-2">
+        <i data-lucide="info" class="w-4 h-4 shrink-0 mt-0.5"></i>
+        <span>File baru harus berekstensi <b>${escapeHtml(video.ext)}</b>. Stream yang sedang berjalan tetap memutar konten lama sampai di-restart.</span>
+      </div>
+      <input id="replace-input" type="file" accept="${escapeHtml(video.ext)}" class="hidden" />
+      <button id="replace-pick" class="btn-soft w-full justify-center"><i data-lucide="upload-cloud" class="w-4 h-4"></i> Pilih file ${escapeHtml(video.ext)}</button>
+      <div id="replace-progress" class="hidden">
+        <div class="flex justify-between text-xs text-slate-400 mb-1"><span id="rp-name" class="line-clamp-1"></span><span id="rp-pct">0%</span></div>
+        <div class="h-2 rounded-full bg-white/10 overflow-hidden"><div id="rp-bar" class="h-full bg-gradient-to-r from-brand-500 to-violet-500 w-0 transition-all"></div></div>
+      </div>
+    </div>`, { size: 'max-w-md' });
+
+  const input = $('#replace-input');
+  $('#replace-pick').addEventListener('click', () => input.click());
+  input.onchange = async () => {
+    const file = input.files[0];
+    if (!file) return;
+    $('#replace-pick').disabled = true;
+    $('#replace-progress').classList.remove('hidden');
+    $('#rp-name').textContent = file.name;
+    try {
+      await uploadVideoFile(file, (pct) => {
+        $('#rp-pct').textContent = pct + '%';
+        $('#rp-bar').style.width = pct + '%';
+      }, `/videos/${video.id}/replace`);
+      toast(`Isi "${video.display_name}" diganti — sedang diproses.`, 'success');
+      closeModal();
+      refreshData();
+    } catch (err) {
+      toast(err.message, 'error');
+      $('#replace-pick').disabled = false;
+    }
+  };
 }
 
 /* ----------------------------------------------------------------- rename modal */
