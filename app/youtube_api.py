@@ -80,16 +80,24 @@ def _quota_cost(method: str, path: str) -> int:
     return 1
 
 
-def record_quota(units: int = 1, calls: int = 1) -> None:
-    """Catat pemakaian kuota hari ini (Pacific Time). Best-effort — pencatatan
-    tidak pernah boleh mengganggu call API yang sedang berjalan."""
+def _day_key(client: str = "") -> str:
+    """Kunci baris kuota: tanggal PT saja, atau `tanggal@client_id` untuk
+    memisah pemakaian per project OAuth (kuota Google bersifat per-project)."""
+    d = _pt_day()
+    return d if not client else f"{d}@{client}"
+
+
+def record_quota(units: int = 1, calls: int = 1, client: str = "") -> None:
+    """Catat pemakaian kuota hari ini (Pacific Time). `client` = client_id
+    OAuth akun yang dipakai — project berbeda dihitung terpisah. Best-effort:
+    pencatatan tidak pernah boleh mengganggu call API yang sedang berjalan."""
     try:
         with _quota_lock, SessionLocal() as db:
             db.execute(text(
                 "INSERT INTO quota_usage (day, units, calls, updated_at) "
                 "VALUES (:d, :u, :c, :t) ON CONFLICT(day) DO UPDATE SET "
                 "units = units + :u, calls = calls + :c, updated_at = :t"
-            ), {"d": _pt_day(), "u": units, "c": calls, "t": datetime.utcnow()})
+            ), {"d": _day_key(client), "u": units, "c": calls, "t": datetime.utcnow()})
             db.execute(text("DELETE FROM quota_usage WHERE day < :c"),
                        {"c": _pt_day(-14)})
             db.commit()
@@ -97,33 +105,45 @@ def record_quota(units: int = 1, calls: int = 1) -> None:
         pass
 
 
-def quota_today() -> int:
-    """Unit kuota terpakai hari ini (Pacific Time)."""
+def quota_today(client: str | None = None) -> int:
+    """Unit kuota terpakai hari ini (Pacific Time).
+    client=None -> total semua project; client='cid' -> project itu saja."""
     try:
         with SessionLocal() as db:
-            row = db.get(models.QuotaUsage, _pt_day())
+            if client is None:
+                rows = db.execute(
+                    text("SELECT units FROM quota_usage WHERE day LIKE :p"),
+                    {"p": _pt_day() + "%"},
+                ).fetchall()
+                return sum(int(r[0]) for r in rows)
+            row = db.get(models.QuotaUsage, _day_key(client))
             return int(row.units) if row else 0
     except Exception:
         return 0
 
 
-# Circuit breaker kuota: begitu Google membalas quotaExceeded, semua api_call
-# gagal-cepat (tanpa request HTTP) sampai reset harian jam 00:00 Pacific Time.
-_quota_blocked_until: datetime | None = None
+# Circuit breaker kuota PER PROJECT (client_id): begitu Google membalas
+# quotaExceeded untuk satu client, call lewat client itu gagal-cepat (tanpa
+# request HTTP) sampai reset harian jam 00:00 Pacific. Project lain tetap jalan
+# — penting agar upload (project B) tak ikut mematikan streaming (project A).
+_quota_blocked_until: dict[str, datetime] = {}
 
 
-def quota_blocked() -> bool:
-    """True bila kuota harian sedang habis (menurut respons Google terakhir)."""
-    if _quota_blocked_until and datetime.now(_PT) < _quota_blocked_until:
-        return True
-    return False
+def quota_blocked(client: str = "") -> bool:
+    """True bila kuota harian project `client` sedang habis."""
+    until = _quota_blocked_until.get(client)
+    return bool(until and datetime.now(_PT) < until)
 
 
-def _mark_quota_blocked() -> None:
-    global _quota_blocked_until
+def quota_blocked_for(yt: models.YouTubeSettings) -> bool:
+    """Versi akun-aware untuk pill UI — cek breaker project milik akun ini."""
+    return quota_blocked(_creds(yt)[0])
+
+
+def _mark_quota_blocked(client: str = "") -> None:
     nxt = (datetime.now(_PT) + timedelta(days=1)).replace(
         hour=0, minute=0, second=0, microsecond=0)
-    _quota_blocked_until = nxt
+    _quota_blocked_until[client] = nxt
 
 
 def _is_quota_exceeded(r: requests.Response) -> bool:
@@ -241,7 +261,7 @@ def _token_request(data: dict) -> dict:
     return js
 
 
-def fetch_channel(token: str) -> dict:
+def fetch_channel(token: str, client: str = "") -> dict:
     """Info channel akun yang login (id, judul, thumbnail)."""
     r = requests.get(
         f"{API_BASE}/channels",
@@ -249,7 +269,7 @@ def fetch_channel(token: str) -> dict:
         headers={"Authorization": f"Bearer {token}"},
         timeout=30,
     )
-    record_quota(1)  # channels.list = 1 unit
+    record_quota(1, client=client)  # channels.list = 1 unit
     items = (r.json() or {}).get("items") or []
     if not items:
         return {}
@@ -276,7 +296,7 @@ def exchange_code(db, code: str, redir: str) -> None:
         "grant_type": "authorization_code",
     })
     access = js["access_token"]
-    ch = fetch_channel(access)
+    ch = fetch_channel(access, client=cid)
     chan_id = ch.get("channel_id", "")
 
     acct = None
@@ -367,9 +387,10 @@ def api_call(db, acct, method: str, path: str, params: dict | None = None,
              body: dict | None = None) -> dict:
     """Panggil YouTube Data API atas nama akun `acct`; auto-refresh token &
     retry sekali bila 401."""
-    if quota_blocked():
+    client = _creds(acct)[0]
+    if quota_blocked(client):
         raise RuntimeError(
-            "Kuota YouTube API harian habis — pulih otomatis jam 00:00 Pacific Time.")
+            "Kuota YouTube API project ini habis — pulih jam 00:00 Pacific Time.")
     token = ensure_access_token(db, acct)
     if not token:
         raise RuntimeError("YouTube belum terhubung. Hubungkan akun dulu.")
@@ -382,10 +403,10 @@ def api_call(db, acct, method: str, path: str, params: dict | None = None,
             timeout=30,
         )
         if _is_quota_exceeded(r):
-            _mark_quota_blocked()
+            _mark_quota_blocked(client)
             raise RuntimeError(
-                "Kuota YouTube API harian habis — reset jam 00:00 Pacific Time.")
-        record_quota(cost)  # tiap request yang sampai ke Google terhitung kuota
+                "Kuota YouTube API project ini habis — reset jam 00:00 Pacific Time.")
+        record_quota(cost, client=client)  # tiap request yang sampai ke Google terhitung kuota
         if r.status_code == 401 and attempt == 0:
             acct.token_expiry = None  # paksa refresh
             db.commit()
@@ -548,7 +569,7 @@ def copy_thumbnail(db, acct, thumbnails: dict, dst_video_id: str) -> None:
                  "Content-Type": img.headers.get("content-type", "image/jpeg")},
         timeout=30,
     )
-    record_quota(50)  # thumbnails.set = 50 unit
+    record_quota(50, client=_creds(acct)[0])  # thumbnails.set = 50 unit
 
 
 def create_broadcast(db, acct, title: str, privacy: str, start: datetime,

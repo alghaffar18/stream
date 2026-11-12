@@ -3,6 +3,7 @@ re-stream tanpa re-encode (-c copy)."""
 import json
 import os
 import re
+import shutil
 import subprocess
 from typing import List
 
@@ -70,6 +71,54 @@ def probe_video(path: str) -> dict:
     except Exception:
         pass
     return info
+
+
+def _moov_is_first(path: str) -> bool:
+    """True bila atom 'moov' mp4 sudah di depan (faststart) — browser bisa
+    langsung memutar tanpa mengunduh seluruh file."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(262144)
+        moov = head.find(b"moov")
+        mdat = head.find(b"mdat")
+        return moov != -1 and (mdat == -1 or moov < mdat)
+    except OSError:
+        return True
+
+
+def ensure_faststart(path: str) -> bool:
+    """Remux mp4/mov agar 'moov' pindah ke depan (progressive playback).
+
+    Hasil ditulis ke file sementara lalu os.replace — aman walau file sedang
+    dibaca proses lain (ffmpeg stream memegang inode lama)."""
+    if os.path.splitext(path)[1].lower() not in (".mp4", ".m4v", ".mov"):
+        return False
+    if _moov_is_first(path):
+        return False
+    tmp = path + ".fstmp.mp4"  # akhiran .mp4 agar ffmpeg mengenali format output
+    prefix = []
+    if shutil.which("nice"):
+        prefix += ["nice", "-n", "19"]
+    if shutil.which("ionice"):
+        prefix += ["ionice", "-c", "3"]
+    try:
+        subprocess.run(
+            prefix + [
+                config.FFMPEG_BIN, "-hide_banner", "-loglevel", "error",
+                "-nostdin", "-y", "-i", path, "-c", "copy",
+                "-movflags", "+faststart", tmp,
+            ],
+            check=True, capture_output=True, timeout=600,
+            stdin=subprocess.DEVNULL,
+        )
+        os.replace(tmp, path)
+        return True
+    except Exception:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return False
 
 
 def make_thumbnail(video_path: str, thumb_path: str, ts: int = 3) -> bool:

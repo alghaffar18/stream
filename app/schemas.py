@@ -97,6 +97,15 @@ class StreamUpdate(BaseModel):
     youtube_account_id: Optional[int] = None
 
 
+# --- Render -------------------------------------------------------------------
+class RenderCreate(BaseModel):
+    video_id: int
+    audio_id: int
+    # Durasi output = durasi_musik x multiplier (bebas, dibatasi kewajaran).
+    multiplier: int = Field(default=1, ge=1, le=10000)
+    name: str = Field(default="", max_length=255)  # kosong -> auto "<musik> xN.mp4"
+
+
 # --- YouTube ------------------------------------------------------------------
 class YouTubeConfig(BaseModel):
     client_id: str = Field(min_length=5, max_length=512)
@@ -114,3 +123,12 @@ class YouTubeBroadcastCreate(BaseModel):
     title: str = Field(min_length=1, max_length=100)
     privacy: str = Field(default="unlisted", pattern="^(public|unlisted|private)$")
     description: str = Field(default="", max_length=5000)
+
+
+class YouTubeUploadCreate(BaseModel):
+    video_id: int
+    account_id: Optional[int] = None               # channel tujuan; default akun pertama
+    title: str = Field(min_length=1, max_length=100)   # batas judul YouTube = 100
+    description: str = Field(default="", max_length=5000)
+    privacy: str = Field(default="unlisted", pattern="^(public|unlisted|private)$")
+    tags: str = Field(default="", max_length=500)      # comma-separated

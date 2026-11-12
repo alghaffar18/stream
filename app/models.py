@@ -150,6 +150,33 @@ class PlaylistItem(Base):
     video = relationship("Video")
 
 
+class YtUpload(Base):
+    """Upload video biasa (non-live) ke YouTube via resumable videos.insert.
+
+    `resume_uri` disimpan agar upload file besar bisa DILANJUTKAN dari byte
+    terakhir setelah app restart — session resumable Google valid berhari-hari.
+    """
+
+    __tablename__ = "yt_uploads"
+
+    id = Column(Integer, primary_key=True)
+    video_id = Column(Integer, ForeignKey("videos.id"), nullable=False)
+    youtube_account_id = Column(Integer, ForeignKey("youtube_settings.id"), nullable=False)
+    title = Column(String(255), default="")
+    description = Column(Text, default="")
+    tags = Column(Text, default="")                 # comma-separated
+    privacy = Column(String(16), default="unlisted")
+    yt_video_id = Column(String(32), default="")
+    resume_uri = Column(Text, default="")
+    status = Column(String(16), default="queued")   # queued|uploading|done|error|cancelled
+    progress = Column(Integer, default=0)
+    uploaded_bytes = Column(Integer, default=0)
+    total_bytes = Column(Integer, default=0)
+    error = Column(Text, default="")
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 class QuotaUsage(Base):
     """Akumulasi pemakaian kuota YouTube Data API per hari.
 

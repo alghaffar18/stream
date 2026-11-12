@@ -15,6 +15,8 @@ const state = {
   pendingRename: new Set(JSON.parse(localStorage.getItem('streambos_pending_rename') || '[]')),
   health: null,
   youtube: null,
+  ytUploads: [],
+  ytUploadQuota: {},
   search: { streams: '', playlists: '', videos: '' },
   mediaTab: 'video',
 };
@@ -371,16 +373,29 @@ function startPolling() {
 
 async function refreshData() {
   try {
-    const [videos, streams, playlists, stat, yt] = await Promise.all([
+    const [videos, streams, playlists, stat, yt, ups] = await Promise.all([
       api('/videos'), api('/streams'),
       api('/playlists').catch(() => []),
       api('/stats').catch(() => null),
       api('/youtube/status').catch(() => null),
+      api('/youtube/uploads').catch(() => null),
     ]);
     state.videos = videos || [];
     state.streams = streams || [];
     state.playlists = playlists || [];
     state.youtube = yt;
+    if (yt && yt.enabled) {
+      api('/youtube/uploads').then((u) => {
+        state.ytUploads = (u && u.items) || [];
+        state.ytUploadQuota = (u && u.quota) || {};
+        renderYtUploads();
+      }).catch(() => {});
+    } else {
+      state.ytUploads = [];
+      state.ytUploadQuota = {};
+    }
+    state.ytUploads = (ups && ups.items) || [];
+    state.ytUploadQuota = (ups && ups.quota) || {};
     renderYouTubePill();
     // Hangatkan cache daftar siaran (per channel) agar dropdown instan.
     if (yt && yt.connected && !(state.ytBroadcasts && Object.keys(state.ytBroadcasts).length)) {
@@ -394,6 +409,7 @@ async function refreshData() {
     renderStreams();
     renderPlaylists();
     renderVideos();
+    renderRenderTab();
     checkPendingRenames();
   } catch (e) {
     // diam-diam saat polling; tampilkan hanya jika aksi pengguna
@@ -843,7 +859,7 @@ function videoStatusOverlay(v) {
   const m = map[v.status] || { t: v.status, i: 'loader-2', spin: true };
   const color = v.status === 'error' ? 'text-rose-300' : 'text-brand-200';
   const pct = Math.max(0, Math.min(100, v.progress || 0));
-  const progressBar = v.status === 'downloading'
+  const progressBar = (v.status === 'downloading' || (v.status === 'processing' && pct > 0))
     ? `<div class="mt-2 w-36 mx-auto">
          <div class="h-1.5 rounded-full bg-white/15 overflow-hidden">
            <div class="h-full bg-gradient-to-r from-brand-500 to-violet-500 transition-all" style="width:${pct}%"></div>
@@ -914,7 +930,9 @@ function renderVideoCard(v) {
         : `<div class="w-full h-full grid place-items-center text-slate-600"><i data-lucide="film" class="w-8 h-8"></i></div>`);
   const sourceBadge = v.source === 'gdrive'
     ? '<span class="badge bg-sky-500/15 text-sky-300"><i data-lucide="hard-drive" class="w-3 h-3"></i> Drive</span>'
-    : '<span class="badge bg-white/10 text-slate-300"><i data-lucide="upload" class="w-3 h-3"></i> Upload</span>';
+    : (v.source === 'render'
+        ? '<span class="badge bg-fuchsia-500/15 text-fuchsia-300"><i data-lucide="clapperboard" class="w-3 h-3"></i> Render</span>'
+        : '<span class="badge bg-white/10 text-slate-300"><i data-lucide="upload" class="w-3 h-3"></i> Upload</span>');
   const noAudioBadge = !isAudio && !(v.audio_codec || '')
     ? '<span class="badge bg-rose-500/15 text-rose-300" title="Tidak ada trek audio — hanya bisa dipakai lewat playlist"><i data-lucide="volume-x" class="w-3 h-3"></i> Tanpa audio</span>'
     : '';
@@ -965,11 +983,346 @@ function renderVideoCard(v) {
         ${primaryAction}
         ${!needRename && ready ? `<button class="btn-icon" title="Ganti nama" data-action="video-rename" data-id="${v.id}"><i data-lucide="pencil" class="w-4 h-4"></i></button>` : ''}
         ${ready ? `<button class="btn-icon" title="Ganti isi file (nama & pemakaian tetap)" data-action="video-replace" data-id="${v.id}"><i data-lucide="refresh-cw" class="w-4 h-4"></i></button>` : ''}
+        ${ready ? `<button class="btn-icon" title="Putar" data-action="video-play" data-id="${v.id}"><i data-lucide="play" class="w-4 h-4"></i></button>` : ''}
+        ${ready && !isAudio && ytApiEnabled() ? `<button class="btn-icon text-rose-400" title="Upload ke YouTube" data-action="video-ytupload" data-id="${v.id}"><i data-lucide="youtube" class="w-4 h-4"></i></button>` : ''}
+        ${ready && !isAudio && ytApiEnabled() ? `<button class="btn-icon" title="Upload ke YouTube" data-action="video-ytupload" data-id="${v.id}"><i data-lucide="youtube" class="w-4 h-4"></i></button>` : ''}
         ${ready ? `<button class="btn-icon" title="Download" data-action="video-download" data-id="${v.id}"><i data-lucide="download" class="w-4 h-4"></i></button>` : ''}
         <button class="btn-icon" title="Hapus" data-action="video-delete" data-id="${v.id}"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
       </div>
     </div>
   </div>`;
+}
+
+/* ----------------------------------------------------------------- render tab */
+/* Isi <select> dari daftar media — pilihan user dipertahankan antar-polling
+   dan opsi hanya ditulis ulang bila himpunan id berubah (anti kedip). */
+function _fillSelect(sel, items, placeholder) {
+  if (!sel) return;
+  const cur = sel.value;
+  const sig = items.map((i) => i.id).join(',');
+  if (sel.__sig !== sig) {
+    sel.__sig = sig;
+    sel.innerHTML = `<option value="">${escapeHtml(placeholder)}</option>` +
+      items.map((i) => `<option value="${i.id}">${escapeHtml(i.display_name)} · ${fmtDuration(i.duration)}</option>`).join('');
+  }
+  if (cur && items.some((i) => String(i.id) === cur)) sel.value = cur;
+}
+
+function updateRenderEstimate() {
+  const el = $('#render-est');
+  if (!el) return;
+  const v = state.videos.find((x) => String(x.id) === ($('#render-video') || {}).value);
+  const a = state.videos.find((x) => String(x.id) === ($('#render-audio') || {}).value);
+  const mult = Math.max(1, parseInt(($('#render-mult') || {}).value || '1', 10) || 1);
+  if (!v || !a) {
+    el.innerHTML = '<i data-lucide="info" class="w-3.5 h-3.5 shrink-0"></i> Pilih video &amp; musik untuk melihat estimasi hasil.';
+  } else {
+    const total = (a.duration || 0) * mult;
+    const est = v.duration ? (v.size / v.duration) * total : 0;
+    const loops = Math.ceil(total / (v.duration || 1));
+    el.innerHTML = `<i data-lucide="info" class="w-3.5 h-3.5 shrink-0"></i> Hasil: <b class="text-slate-200 mx-0.5">${fmtDuration(total)}</b> · ~${fmtBytes(est)} · video diulang ${loops.toLocaleString('id-ID')}×`;
+  }
+  icons();
+}
+
+function renderRenderTab() {
+  const vids = state.videos.filter((v) => (v.media_type || 'video') !== 'audio' && v.status === 'ready');
+  const auds = state.videos.filter((v) => (v.media_type || 'video') === 'audio' && v.status === 'ready');
+  _fillSelect($('#render-video'), vids, 'Pilih video…');
+  _fillSelect($('#render-audio'), auds, 'Pilih musik…');
+  updateRenderEstimate();
+  const renders = state.videos.filter((v) => v.source === 'render');
+  const countEl = $('#render-count');
+  if (countEl) countEl.textContent = renders.length ? `(${renders.length})` : '';
+  const grid = $('#renders-grid');
+  const empty = $('#renders-empty');
+  if (empty) empty.classList.toggle('hidden', renders.length > 0);
+  if (grid && setHTML(grid, renders.map(renderVideoCard).join(''))) icons();
+  renderYtUploads();
+}
+
+function renderYtUploads() {
+  const list = $('#yuploads-list');
+  if (!list) return;
+  const items = state.ytUploads || [];
+  const countEl = $('#yupload-count');
+  if (countEl) countEl.textContent = items.length ? `(${items.length})` : '';
+  const empty = $('#yuploads-empty');
+  if (empty) empty.classList.toggle('hidden', items.length > 0);
+  const stMap = {
+    queued: { t: 'Mengantre', cls: 'bg-white/10 text-slate-300' },
+    uploading: { t: 'Mengupload', cls: 'bg-brand-500/15 text-brand-300' },
+    done: { t: 'Selesai', cls: 'bg-emerald-500/15 text-emerald-300' },
+    error: { t: 'Gagal', cls: 'bg-rose-500/15 text-rose-300' },
+    cancelled: { t: 'Dibatalkan', cls: 'bg-white/10 text-slate-400' },
+  };
+  const html = items.map((u) => {
+    const st = stMap[u.status] || { t: u.status, cls: 'bg-white/10' };
+    const active = u.status === 'queued' || u.status === 'uploading';
+    const pct = Math.max(0, Math.min(100, u.progress || 0));
+    return `<div class="glass rounded-xl p-4 flex items-center gap-4">
+      <div class="w-10 h-10 rounded-xl bg-rose-500/15 grid place-items-center shrink-0"><i data-lucide="youtube" class="w-5 h-5 text-rose-400"></i></div>
+      <div class="flex-1 min-w-0">
+        <div class="flex items-center gap-2 flex-wrap">
+          <p class="font-medium text-sm line-clamp-1">${escapeHtml(u.title)}</p>
+          <span class="badge ${st.cls}">${st.t}</span>
+          ${u.watch_url ? `<a href="${escapeHtml(u.watch_url)}" target="_blank" rel="noopener" class="text-rose-300 hover:text-rose-200 text-xs flex items-center gap-1"><i data-lucide="external-link" class="w-3 h-3"></i>Tonton</a>` : ''}
+        </div>
+        <p class="text-[11px] text-slate-500 mt-0.5 line-clamp-1">${escapeHtml(u.video_name)} → ${escapeHtml(u.channel_title || 'channel')} · ${escapeHtml(u.privacy)}${u.error ? ' · <span class="text-rose-300">' + escapeHtml(u.error) + '</span>' : ''}</p>
+        ${active ? `<div class="h-1.5 rounded-full bg-white/10 overflow-hidden mt-2"><div class="h-full bg-gradient-to-r from-rose-500 to-brand-500 transition-all" style="width:${pct}%"></div></div>` : ''}
+      </div>
+      ${active ? `<span class="text-xs font-semibold text-slate-300 tabular-nums shrink-0">${pct}%</span>` : ''}
+      <button class="btn-icon shrink-0" title="${active ? 'Batalkan' : 'Hapus riwayat'}" data-action="ytupload-del" data-id="${u.id}"><i data-lucide="${active ? 'x-circle' : 'trash-2'}" class="w-4 h-4"></i></button>
+    </div>`;
+  }).join('');
+  if (setHTML(list, html)) icons();
+}
+
+function openYtUploadModal(v) {
+  if (!v) return;
+  const accts = (state.youtube && state.youtube.accounts) || [];
+  if (!accts.length) { toast('Hubungkan akun YouTube dulu (ikon YouTube di atas).', 'warn'); return; }
+  const title = (v.display_name || '').replace(/\.[^.]+$/, '');
+  openModal(`${modalHeader('Upload ke YouTube', v.display_name)}
+    <form id="ytup-form" class="p-5 space-y-4">
+      <div>
+        <label class="block text-xs font-medium text-slate-400 mb-1.5 req">Channel tujuan</label>
+        <select id="ytup-acct" class="input">${accts.map((a) => `<option value="${a.id}">${escapeHtml(a.channel_title || 'Channel ' + a.id)}</option>`).join('')}</select>
+        <p id="ytup-quota" class="text-[11px] text-slate-500 mt-1.5"></p>
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-slate-400 mb-1.5 req">Judul</label>
+        <input id="ytup-title" class="input" maxlength="100" required value="${escapeHtml(title)}" />
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-slate-400 mb-1.5">Deskripsi</label>
+        <textarea id="ytup-desc" class="input" rows="3" maxlength="5000" placeholder="Opsional"></textarea>
+      </div>
+      <div class="grid grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-medium text-slate-400 mb-1.5">Privasi</label>
+          <select id="ytup-privacy" class="input">
+            <option value="unlisted">Unlisted</option>
+            <option value="public">Public</option>
+            <option value="private">Private</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-400 mb-1.5">Tags <span class="text-slate-600 font-normal">(pisah koma)</span></label>
+          <input id="ytup-tags" class="input" placeholder="musik, santai" maxlength="500" />
+        </div>
+      </div>
+      <div class="text-[11px] text-slate-400 bg-white/5 rounded-lg p-2.5 flex gap-2">
+        <i data-lucide="info" class="w-4 h-4 shrink-0 mt-0.5"></i>
+        <span>Biaya <b>1.600 unit kuota</b> project akun tsb per video. File besar diupload bertahap — terputus akan dilanjutkan otomatis.</span>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button type="button" class="btn-ghost" data-close="1">Batal</button>
+        <button type="submit" class="btn-primary"><i data-lucide="youtube" class="w-4 h-4"></i> Upload</button>
+      </div>
+    </form>`, { size: 'max-w-md' });
+  const updQuota = () => {
+    const sel = $('#ytup-acct');
+    const q = (state.ytUploadQuota || {})[sel.value];
+    $('#ytup-quota').textContent = q
+      ? `Kuota project ${q.client_tail} hari ini: ${q.used.toLocaleString('id-ID')} / ${(q.limit || 0).toLocaleString('id-ID')} unit${q.blocked ? ' — HABIS, reset 00:00 Pacific' : ''}`
+      : '';
+  };
+  $('#ytup-acct').addEventListener('change', updQuota);
+  updQuota();
+  $('#ytup-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = {
+      video_id: v.id,
+      account_id: parseInt($('#ytup-acct').value, 10),
+      title: $('#ytup-title').value.trim(),
+      description: $('#ytup-desc').value.trim(),
+      privacy: $('#ytup-privacy').value,
+      tags: $('#ytup-tags').value.trim(),
+    };
+    try {
+      await api('/youtube/uploads', { method: 'POST', body });
+      toast('Upload dimulai — pantau di bagian Upload ke YouTube.', 'success');
+      closeModal();
+      refreshData();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+}
+
+async function doRender() {
+  const video_id = parseInt(($('#render-video') || {}).value || '0', 10);
+  const audio_id = parseInt(($('#render-audio') || {}).value || '0', 10);
+  const multiplier = Math.max(1, parseInt(($('#render-mult') || {}).value || '1', 10) || 1);
+  const name = (($('#render-name') || {}).value || '').trim();
+  if (!video_id || !audio_id) { toast('Pilih video dan musik dulu.', 'warn'); return; }
+  const btn = $('#btn-render');
+  btn.disabled = true;
+  try {
+    const v = await api('/render', { method: 'POST', body: { video_id, audio_id, multiplier, name } });
+    toast(`Render "${v.display_name}" dimulai.`, 'success');
+    $('#render-name').value = '';
+    refreshData();
+  } catch (e) {
+    toast(e.message, 'error');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/* ------------------------------------------------------------- yt upload */
+function ytAccounts() {
+  return (state.youtube && state.youtube.accounts) || [];
+}
+
+function openYtUploadModal(v) {
+  if (!v) return;
+  const accs = ytAccounts();
+  if (!accs.length) { toast('Hubungkan akun YouTube dulu (ikon di header).', 'warn'); return; }
+  const defTitle = (v.display_name || '').replace(/\.[^.]+$/, '');
+  openModal(`${modalHeader('Upload ke YouTube', v.display_name)}
+    <form id="ytu-form" class="p-5 space-y-4">
+      <div>
+        <label class="block text-xs font-medium text-slate-400 mb-1.5">Channel tujuan</label>
+        <select id="ytu-account" class="input">
+          ${accs.map((a) => `<option value="${a.id}">${escapeHtml(a.channel_title || 'Channel #' + a.id)}</option>`).join('')}
+        </select>
+        <p id="ytu-quota" class="text-[11px] text-slate-500 mt-1.5"></p>
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-slate-400 mb-1.5 req">Judul video</label>
+        <input id="ytu-title" class="input" maxlength="100" value="${escapeHtml(defTitle)}" required />
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-slate-400 mb-1.5">Deskripsi</label>
+        <textarea id="ytu-desc" class="input" rows="3" maxlength="5000" placeholder="Deskripsi video (opsional)"></textarea>
+      </div>
+      <div class="grid grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-medium text-slate-400 mb-1.5">Privasi</label>
+          <select id="ytu-privacy" class="input">
+            <option value="unlisted" selected>Unlisted</option>
+            <option value="public">Public</option>
+            <option value="private">Private</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-400 mb-1.5">Tags <span class="text-slate-600 font-normal">(pisah koma)</span></label>
+          <input id="ytu-tags" class="input" maxlength="500" placeholder="music, jazz, relaxing" />
+        </div>
+      </div>
+      <p class="text-[11px] text-slate-500 bg-white/5 rounded-lg p-2.5 flex gap-2">
+        <i data-lucide="info" class="w-3.5 h-3.5 shrink-0 mt-0.5"></i>
+        Upload memakai 1.600 unit kuota per video dan berjalan di latar — progres terlihat di tab Render. File besar dilanjutkan otomatis bila terputus.
+      </p>
+      <div class="flex justify-end gap-2">
+        <button type="button" class="btn-ghost" data-close="1">Batal</button>
+        <button type="submit" class="btn-primary"><i data-lucide="youtube" class="w-4 h-4"></i> Upload</button>
+      </div>
+    </form>`, { size: 'max-w-md' });
+
+  const updQuota = () => {
+    const el = $('#ytu-quota');
+    const q = state.ytUploadQuota && state.ytUploadQuota[$('#ytu-account').value];
+    if (el && q) {
+      el.innerHTML = `Kuota project ${escapeHtml(q.client_tail)} hari ini: <b class="${q.blocked ? 'text-rose-300' : 'text-slate-300'}">${(q.used || 0).toLocaleString('id-ID')}</b> / ${(q.limit || 0).toLocaleString('id-ID')}${q.blocked ? ' — HABIS' : ''}`;
+    } else if (el) el.textContent = '';
+  };
+  $('#ytu-account').addEventListener('change', updQuota);
+  updQuota();
+
+  $('#ytu-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button[type="submit"]');
+    btn.disabled = true;
+    try {
+      await api('/youtube/uploads', {
+        method: 'POST',
+        body: {
+          video_id: v.id,
+          account_id: parseInt($('#ytu-account').value, 10) || null,
+          title: $('#ytu-title').value.trim(),
+          description: $('#ytu-desc').value.trim(),
+          privacy: $('#ytu-privacy').value,
+          tags: $('#ytu-tags').value.trim(),
+        },
+      });
+      toast('Upload dimulai — pantau progresnya di tab Render.', 'success');
+      closeModal();
+      switchTab('render');
+      refreshData();
+    } catch (err) {
+      toast(err.message, 'error');
+      btn.disabled = false;
+    }
+  });
+}
+
+function renderYtUploads() {
+  const list = $('#yuploads-list');
+  const empty = $('#yuploads-empty');
+  const count = $('#yupload-count');
+  if (!list) return;
+  const items = state.ytUploads || [];
+  if (count) count.textContent = items.length ? `(${items.length})` : '';
+  if (empty) empty.classList.toggle('hidden', items.length > 0);
+  const stMap = {
+    queued:     { t: 'Mengantre',  cls: 'text-slate-300' },
+    uploading:  { t: 'Mengupload', cls: 'text-brand-300' },
+    done:       { t: 'Selesai',    cls: 'text-emerald-300' },
+    error:      { t: 'Gagal',      cls: 'text-rose-300' },
+    cancelled:  { t: 'Dibatalkan', cls: 'text-slate-400' },
+  };
+  const html = items.map((u) => {
+    const st = stMap[u.status] || stMap.queued;
+    const active = u.status === 'uploading' || u.status === 'queued';
+    const pct = Math.max(0, Math.min(100, u.progress || 0));
+    return `<div class="glass rounded-xl p-4 flex flex-col gap-2.5">
+      <div class="flex items-start justify-between gap-3">
+        <div class="min-w-0">
+          <p class="font-medium text-sm line-clamp-1" title="${escapeHtml(u.title)}">${escapeHtml(u.title)}</p>
+          <p class="text-[11px] text-slate-500 mt-0.5 line-clamp-1">
+            <i data-lucide="film" class="w-3 h-3 inline -mt-0.5"></i> ${escapeHtml(u.video_name)} → ${escapeHtml(u.channel_title || 'channel')} · ${escapeHtml(u.privacy)}
+          </p>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <span class="badge ${st.cls} bg-white/5">${st.t}</span>
+          ${active
+            ? `<button class="btn-icon" title="Batalkan" data-action="ytupload-del" data-id="${u.id}"><i data-lucide="x" class="w-4 h-4"></i></button>`
+            : `<button class="btn-icon" title="Hapus riwayat" data-action="ytupload-del" data-id="${u.id}"><i data-lucide="trash-2" class="w-4 h-4"></i></button>`}
+        </div>
+      </div>
+      ${active ? `
+      <div class="h-2 rounded-full bg-white/10 overflow-hidden">
+        <div class="h-full bg-gradient-to-r from-rose-500 to-brand-500 transition-all" style="width:${pct}%"></div>
+      </div>
+      <p class="text-[11px] text-slate-500">${pct}% · ${fmtBytes(u.uploaded_bytes)} / ${fmtBytes(u.total_bytes)}</p>` : ''}
+      ${u.status === 'error' ? `<p class="text-[11px] text-rose-300 flex items-start gap-1"><i data-lucide="alert-circle" class="w-3.5 h-3.5 mt-px shrink-0"></i>${escapeHtml(u.error)}</p>` : ''}
+      ${u.status === 'done' && u.watch_url ? `<a href="${escapeHtml(u.watch_url)}" target="_blank" rel="noopener" class="text-[11px] text-rose-300 hover:text-rose-200 flex items-center gap-1"><i data-lucide="external-link" class="w-3.5 h-3.5"></i> Tonton di YouTube</a>` : ''}
+    </div>`;
+  }).join('');
+  if (setHTML(list, html)) icons();
+}
+
+/* ----------------------------------------------------------------- play modal */
+function openPlayModal(v) {
+  if (!v) return;
+  const isAudio = v.media_type === 'audio';
+  const src = `${API_BASE}/videos/${v.id}/stream?token=${encodeURIComponent(state.token)}`;
+  openModal(`${modalHeader(isAudio ? 'Putar Musik' : 'Putar Video', v.display_name)}
+    <div class="p-5">
+      ${isAudio
+        ? `<div class="glass rounded-xl p-6 flex flex-col items-center gap-4">
+             <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-brand-500/20 to-violet-500/20 grid place-items-center">
+               <i data-lucide="music" class="w-8 h-8 text-violet-300"></i>
+             </div>
+             <audio controls autoplay class="w-full" src="${src}"></audio>
+             <p class="text-xs text-slate-500">${escapeHtml(v.display_name)} · ${fmtDuration(v.duration)}</p>
+           </div>`
+        : `<video controls autoplay playsinline class="w-full rounded-xl bg-black max-h-[60vh]" src="${src}"></video>
+           <p class="text-xs text-slate-500 mt-3">${escapeHtml(v.display_name)} · ${fmtDuration(v.duration)} · ${fmtBytes(v.size)}</p>`}
+    </div>`, { size: 'max-w-2xl' });
 }
 
 /* ------------------------------------------------------- pending rename flow */
@@ -1079,6 +1432,24 @@ async function handleAction(action, id) {
         break;
       case 'video-download':
         downloadMedia(video);
+        break;
+      case 'video-play':
+        openPlayModal(video);
+        break;
+      case 'video-ytupload':
+        openYtUploadModal(video);
+        break;
+      case 'ytupload-del':
+        api(`/youtube/uploads/${id}`, { method: 'DELETE' })
+          .then(() => { toast('Upload dibatalkan/dihapus.', 'info'); refreshData(); })
+          .catch((e) => toast(e.message, 'error'));
+        break;
+      case 'video-ytupload':
+        openYtUploadModal(video);
+        break;
+      case 'ytupload-del':
+        await api(`/youtube/uploads/${id}`, { method: 'DELETE' });
+        refreshData();
         break;
       case 'video-addplaylist':
         await openAddToPlaylistModal(video);
@@ -2045,7 +2416,7 @@ function switchTab(name) {
   else if (name === 'media') {
     renderVideos();
     switchMediaSubtab(state.mediaTab);
-  }
+  } else if (name === 'render') renderRenderTab();
 }
 
 
@@ -2080,6 +2451,15 @@ function bindGlobalEvents() {
   $('#btn-new-playlist').addEventListener('click', () => openPlaylistModal(null));
   const ytBtn = $('#btn-youtube');
   if (ytBtn) ytBtn.addEventListener('click', openYouTubeModal);
+  const rBtn = $('#btn-render');
+  if (rBtn) rBtn.addEventListener('click', doRender);
+  ['render-video', 'render-audio', 'render-mult'].forEach((id) => {
+    const el = $('#' + id);
+    if (el) {
+      el.addEventListener('input', updateRenderEstimate);
+      el.addEventListener('change', updateRenderEstimate);
+    }
+  });
 
   // --- Search binding: debounce + clear button + Esc ---
   const _searchMap = {

@@ -15,8 +15,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from . import __version__, config, migrations, scheduler
-from .routers import auth, maintenance, playlists, stats, streams, videos, youtube
+from . import __version__, config, migrations, scheduler, yt_upload
+from .routers import auth, maintenance, playlists, render, stats, streams, videos, youtube
 from .stream_manager import manager
 
 STATIC_DIR = config.BASE_DIR / "static"
@@ -27,6 +27,7 @@ async def lifespan(app: FastAPI):
     # Startup
     migrations.run()  # buat/upgrade skema secara additif (non-destruktif)
     videos.recover_pending_videos()  # selamatkan video yang prosesnya terputus
+    yt_upload.recover_pending()      # lanjutkan upload YouTube yang terputus
     scheduler.start()
     scheduler.resume()  # lanjutkan stream yang sebelumnya aktif (anti-stop)
     yield
@@ -58,6 +59,7 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(videos.router)
 app.include_router(playlists.router)
+app.include_router(render.router)
 app.include_router(streams.router)
 app.include_router(stats.router)
 app.include_router(maintenance.router)

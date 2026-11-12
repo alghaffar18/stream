@@ -158,6 +158,9 @@
         <button type="button" class="tab-btn px-4 py-1.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-2" data-tab="media">
           <i data-lucide="film" class="w-4 h-4"></i> Media
         </button>
+        <button type="button" class="tab-btn px-4 py-1.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-2" data-tab="render">
+          <i data-lucide="clapperboard" class="w-4 h-4"></i> Render
+        </button>
       </div>
 
       <!-- Tab: Streams -->
@@ -265,6 +268,73 @@
             <p class="text-sm text-slate-500">Upload musik (MP3) atau ambil dari Google Drive untuk dimasukkan ke playlist.</p>
           </div>
         </section>
+      </section>
+
+      <!-- Tab: Render -->
+      <section id="tab-render" class="tab-panel hidden">
+        <div class="flex items-center gap-2 mb-4">
+          <i data-lucide="clapperboard" class="w-5 h-5 text-brand-400"></i>
+          <h2 class="text-lg font-bold">Render</h2>
+          <span id="render-count" class="text-xs text-slate-500"></span>
+        </div>
+
+        <!-- Form render -->
+        <div class="glass rounded-2xl p-5 mb-6">
+          <div class="grid sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-medium text-slate-400 mb-1.5">
+                <i data-lucide="film" class="w-3.5 h-3.5 inline -mt-0.5 text-brand-400"></i> Video (di-loop)
+              </label>
+              <select id="render-video" class="input"></select>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-400 mb-1.5">
+                <i data-lucide="music" class="w-3.5 h-3.5 inline -mt-0.5 text-violet-400"></i> Musik (durasi acuan)
+              </label>
+              <select id="render-audio" class="input"></select>
+            </div>
+          </div>
+          <div class="grid sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-4 mt-4 items-end">
+            <div>
+              <label class="block text-xs font-medium text-slate-400 mb-1.5">Pengali durasi musik</label>
+              <div class="relative">
+                <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-sm">×</span>
+                <input id="render-mult" type="number" min="1" max="10000" step="1" value="1" class="input pl-7" />
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-400 mb-1.5">Nama hasil <span class="text-slate-600 font-normal">(opsional)</span></label>
+              <input id="render-name" class="input" placeholder="Otomatis: Musik x1.mp4" maxlength="255" />
+            </div>
+            <button id="btn-render" class="btn-primary justify-center w-full sm:w-auto">
+              <i data-lucide="clapperboard" class="w-4 h-4"></i><span class="btn-label">Render</span>
+            </button>
+          </div>
+          <p id="render-est" class="text-xs text-slate-400 mt-3 flex items-center gap-1.5 flex-wrap">
+            <i data-lucide="info" class="w-3.5 h-3.5 shrink-0"></i> Pilih video &amp; musik untuk melihat estimasi hasil.
+          </p>
+        </div>
+
+        <!-- Hasil render -->
+        <div id="renders-grid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4"></div>
+        <div id="renders-empty" class="hidden empty-state">
+          <i data-lucide="clapperboard" class="w-10 h-10 text-slate-600"></i>
+          <p class="font-medium text-slate-300">Belum ada hasil render</p>
+          <p class="text-sm text-slate-500">Pilih video + musik di atas untuk membuat video panjang siap upload.</p>
+        </div>
+
+        <!-- Upload ke YouTube -->
+        <div class="flex items-center gap-2 mt-8 mb-4">
+          <i data-lucide="youtube" class="w-5 h-5 text-rose-400"></i>
+          <h2 class="text-lg font-bold">Upload ke YouTube</h2>
+          <span id="yupload-count" class="text-xs text-slate-500"></span>
+        </div>
+        <div id="yuploads-list" class="space-y-3"></div>
+        <div id="yuploads-empty" class="empty-state">
+          <i data-lucide="youtube" class="w-10 h-10 text-slate-600"></i>
+          <p class="font-medium text-slate-300">Belum ada upload</p>
+          <p class="text-sm text-slate-500">Gunakan tombol YouTube pada kartu video untuk mengupload ke channel Anda.</p>
+        </div>
       </section>
 
     </main>

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from .. import config, gdrive, models, schemas, security
 from ..database import SessionLocal, get_db
-from ..ffmpeg_utils import make_thumbnail, probe_video
+from ..ffmpeg_utils import ensure_faststart, make_thumbnail, probe_video
 from ..utils import iso_z
 
 router = APIRouter(prefix="/api/videos", tags=["videos"])
@@ -130,6 +130,7 @@ def _post_process(video_id: int):
             return
         path = os.path.join(str(config.VIDEO_DIR), video.filename)
         if os.path.exists(path):
+            ensure_faststart(path)  # moov di depan -> preview browser mulus
             _apply_probe(db, video, path)
         video.status = "ready"
         db.commit()
@@ -487,6 +488,32 @@ def download_video(
     # Nama file unduhan = display name (sudah mengandung ekstensi setelah rename).
     filename = video.display_name or video.original_name or video.filename
     return FileResponse(path, filename=filename)
+
+
+@router.get("/{video_id}/stream")
+def stream_video(
+    video_id: int,
+    request: Request,
+    token: str = "",
+    db: Session = Depends(get_db),
+):
+    """Putar file media INLINE di browser (untuk tombol Putar / preview).
+
+    Sama seperti /download tapi tanpa Content-Disposition attachment, sehingga
+    elemen <video>/<audio> memutar langsung alih-alih mengunduh."""
+    auth = request.headers.get("authorization", "")
+    tok = auth[7:].strip() if auth.lower().startswith("bearer ") else token
+    user = security.user_from_token(tok, db) if tok else None
+    if user is None:
+        raise HTTPException(401, "Tidak terautentikasi")
+
+    video = db.get(models.Video, video_id)
+    if not video or not video.filename:
+        raise HTTPException(404, "Media tidak ditemukan.")
+    path = os.path.join(str(config.VIDEO_DIR), video.filename)
+    if not os.path.exists(path):
+        raise HTTPException(404, "File media tidak ada di disk.")
+    return FileResponse(path)
 
 
 @router.delete("/{video_id}")

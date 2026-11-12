@@ -5,13 +5,14 @@ OAuth di Google Cloud Console).
 Callback OAuth sengaja TANPA auth bearer — Google melakukan redirect browser ke
 sini; perlindungan CSRF lewat parameter `state` acak sekali-pakai.
 """
+import os
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
-from .. import config, models, schemas, security, youtube_api
+from .. import config, models, schemas, security, youtube_api, yt_upload
 from ..database import get_db
 from ..utils import iso_z
 
@@ -188,6 +189,115 @@ def disconnect(request: Request, account_id: int = 0,
         for acct in youtube_api.connected_accounts(db):
             youtube_api.disconnect(db, acct)
     return _status_dict(request, youtube_api.get_settings(db), db)
+
+
+# ------------------------------------------------------------------- uploads
+def _upload_dict(db, u: models.YtUpload) -> dict:
+    v = db.get(models.Video, u.video_id)
+    a = db.get(models.YouTubeSettings, u.youtube_account_id)
+    return {
+        "id": u.id,
+        "video_id": u.video_id,
+        "video_name": (v.display_name if v else "?"),
+        "account_id": u.youtube_account_id,
+        "channel_title": (a.channel_title if a else "") or "",
+        "title": u.title,
+        "privacy": u.privacy,
+        "status": u.status,
+        "progress": u.progress,
+        "uploaded_bytes": u.uploaded_bytes,
+        "total_bytes": u.total_bytes,
+        "error": u.error or "",
+        "yt_video_id": u.yt_video_id or "",
+        "watch_url": f"https://www.youtube.com/watch?v={u.yt_video_id}" if u.yt_video_id else "",
+        "created_at": iso_z(u.created_at),
+    }
+
+
+@router.post("/uploads")
+def create_upload(payload: schemas.YouTubeUploadCreate,
+                  db: Session = Depends(get_db),
+                  user=Depends(security.get_current_user)):
+    """Antrekan upload video ke YouTube (videos.insert resumable, 1.600 unit)."""
+    _require_enabled()
+    video = db.get(models.Video, payload.video_id)
+    if not video or video.status != "ready":
+        raise HTTPException(400, "Media video belum siap — tunggu prosesnya selesai.")
+    if (video.media_type or "video") == "audio":
+        raise HTTPException(400, "Musik tidak bisa diupload sebagai video.")
+    path = os.path.join(str(config.VIDEO_DIR), video.filename or "")
+    if not video.filename or not os.path.exists(path):
+        raise HTTPException(400, "File media tidak ada di disk.")
+
+    acct = youtube_api.get_account(db, payload.account_id) if payload.account_id \
+        else next(iter(youtube_api.connected_accounts(db)), None)
+    if not acct or not acct.connected:
+        raise HTTPException(400, "Channel YouTube tidak terhubung — hubungkan dulu.")
+    dup = (db.query(models.YtUpload)
+           .filter(models.YtUpload.video_id == video.id,
+                   models.YtUpload.status.in_(("queued", "uploading")))
+           .first())
+    if dup:
+        raise HTTPException(409, f"Video ini sudah dalam antrean upload (#{dup.id}) — tunggu selesai.")
+    client = youtube_api._creds(acct)[0]
+    if youtube_api.quota_blocked(client):
+        raise HTTPException(429, "Kuota YouTube project ini habis — reset 00:00 Pacific.")
+
+    row = models.YtUpload(
+        video_id=video.id,
+        youtube_account_id=acct.id,
+        title=payload.title.strip()[:100],
+        description=payload.description.strip(),
+        tags=payload.tags.strip(),
+        privacy=payload.privacy,
+        status="queued",
+        total_bytes=video.size or os.path.getsize(path),
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    yt_upload.start(row.id)
+    return _upload_dict(db, row)
+
+
+@router.get("/uploads")
+def list_uploads(db: Session = Depends(get_db),
+                 user=Depends(security.get_current_user)):
+    """Riwayat & progress upload + kuota per project (client_id) tiap akun."""
+    _require_enabled()
+    rows = (db.query(models.YtUpload)
+            .order_by(models.YtUpload.id.desc()).limit(50).all())
+    quota = {}
+    for a in youtube_api.connected_accounts(db):
+        cid = youtube_api._creds(a)[0]
+        if not cid:
+            continue
+        used = youtube_api.quota_today(cid)
+        quota[str(a.id)] = {
+            "client_tail": "…" + cid[-6:],
+            "used": used,
+            "limit": config.YOUTUBE_QUOTA_DAILY,
+            "blocked": youtube_api.quota_blocked(cid),
+        }
+    return {"items": [_upload_dict(db, u) for u in rows], "quota": quota}
+
+
+@router.delete("/uploads/{upload_id}")
+def delete_upload(upload_id: int, db: Session = Depends(get_db),
+                  user=Depends(security.get_current_user)):
+    """Batalkan upload yang berjalan; hapus riwayat yang sudah selesai."""
+    _require_enabled()
+    row = db.get(models.YtUpload, upload_id)
+    if not row:
+        raise HTTPException(404, "Upload tidak ditemukan.")
+    if row.status in ("queued", "uploading"):
+        yt_upload.cancel(upload_id)
+        row.status = "cancelled"
+        db.commit()
+        return {"ok": True, "cancelled": True}
+    db.delete(row)
+    db.commit()
+    return {"ok": True}
 
 
 # ------------------------------------------------------------------ legal pages

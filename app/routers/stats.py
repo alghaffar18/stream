@@ -132,5 +132,6 @@ def get_stats(db=Depends(get_db), user=Depends(security.get_current_user)):
         if config.YOUTUBE_QUOTA_DAILY else 0.0,
         # True bila Google sudah membalas quotaExceeded hari ini — API berhenti
         # dipanggil sampai reset 00:00 Pacific (circuit breaker).
-        "yt_quota_blocked": youtube_api.quota_blocked(),
+        "yt_quota_blocked": youtube_api.quota_blocked_for(
+            youtube_api.get_settings(db)),
     }
