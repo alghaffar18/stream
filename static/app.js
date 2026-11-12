@@ -985,7 +985,6 @@ function renderVideoCard(v) {
         ${ready ? `<button class="btn-icon" title="Ganti isi file (nama & pemakaian tetap)" data-action="video-replace" data-id="${v.id}"><i data-lucide="refresh-cw" class="w-4 h-4"></i></button>` : ''}
         ${ready ? `<button class="btn-icon" title="Putar" data-action="video-play" data-id="${v.id}"><i data-lucide="play" class="w-4 h-4"></i></button>` : ''}
         ${ready && !isAudio && ytApiEnabled() ? `<button class="btn-icon text-rose-400" title="Upload ke YouTube" data-action="video-ytupload" data-id="${v.id}"><i data-lucide="youtube" class="w-4 h-4"></i></button>` : ''}
-        ${ready && !isAudio && ytApiEnabled() ? `<button class="btn-icon" title="Upload ke YouTube" data-action="video-ytupload" data-id="${v.id}"><i data-lucide="youtube" class="w-4 h-4"></i></button>` : ''}
         ${ready ? `<button class="btn-icon" title="Download" data-action="video-download" data-id="${v.id}"><i data-lucide="download" class="w-4 h-4"></i></button>` : ''}
         <button class="btn-icon" title="Hapus" data-action="video-delete" data-id="${v.id}"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
       </div>
@@ -1041,116 +1040,6 @@ function renderRenderTab() {
   renderYtUploads();
 }
 
-function renderYtUploads() {
-  const list = $('#yuploads-list');
-  if (!list) return;
-  const items = state.ytUploads || [];
-  const countEl = $('#yupload-count');
-  if (countEl) countEl.textContent = items.length ? `(${items.length})` : '';
-  const empty = $('#yuploads-empty');
-  if (empty) empty.classList.toggle('hidden', items.length > 0);
-  const stMap = {
-    queued: { t: 'Mengantre', cls: 'bg-white/10 text-slate-300' },
-    uploading: { t: 'Mengupload', cls: 'bg-brand-500/15 text-brand-300' },
-    done: { t: 'Selesai', cls: 'bg-emerald-500/15 text-emerald-300' },
-    error: { t: 'Gagal', cls: 'bg-rose-500/15 text-rose-300' },
-    cancelled: { t: 'Dibatalkan', cls: 'bg-white/10 text-slate-400' },
-  };
-  const html = items.map((u) => {
-    const st = stMap[u.status] || { t: u.status, cls: 'bg-white/10' };
-    const active = u.status === 'queued' || u.status === 'uploading';
-    const pct = Math.max(0, Math.min(100, u.progress || 0));
-    return `<div class="glass rounded-xl p-4 flex items-center gap-4">
-      <div class="w-10 h-10 rounded-xl bg-rose-500/15 grid place-items-center shrink-0"><i data-lucide="youtube" class="w-5 h-5 text-rose-400"></i></div>
-      <div class="flex-1 min-w-0">
-        <div class="flex items-center gap-2 flex-wrap">
-          <p class="font-medium text-sm line-clamp-1">${escapeHtml(u.title)}</p>
-          <span class="badge ${st.cls}">${st.t}</span>
-          ${u.watch_url ? `<a href="${escapeHtml(u.watch_url)}" target="_blank" rel="noopener" class="text-rose-300 hover:text-rose-200 text-xs flex items-center gap-1"><i data-lucide="external-link" class="w-3 h-3"></i>Tonton</a>` : ''}
-        </div>
-        <p class="text-[11px] text-slate-500 mt-0.5 line-clamp-1">${escapeHtml(u.video_name)} → ${escapeHtml(u.channel_title || 'channel')} · ${escapeHtml(u.privacy)}${u.error ? ' · <span class="text-rose-300">' + escapeHtml(u.error) + '</span>' : ''}</p>
-        ${active ? `<div class="h-1.5 rounded-full bg-white/10 overflow-hidden mt-2"><div class="h-full bg-gradient-to-r from-rose-500 to-brand-500 transition-all" style="width:${pct}%"></div></div>` : ''}
-      </div>
-      ${active ? `<span class="text-xs font-semibold text-slate-300 tabular-nums shrink-0">${pct}%</span>` : ''}
-      <button class="btn-icon shrink-0" title="${active ? 'Batalkan' : 'Hapus riwayat'}" data-action="ytupload-del" data-id="${u.id}"><i data-lucide="${active ? 'x-circle' : 'trash-2'}" class="w-4 h-4"></i></button>
-    </div>`;
-  }).join('');
-  if (setHTML(list, html)) icons();
-}
-
-function openYtUploadModal(v) {
-  if (!v) return;
-  const accts = (state.youtube && state.youtube.accounts) || [];
-  if (!accts.length) { toast('Hubungkan akun YouTube dulu (ikon YouTube di atas).', 'warn'); return; }
-  const title = (v.display_name || '').replace(/\.[^.]+$/, '');
-  openModal(`${modalHeader('Upload ke YouTube', v.display_name)}
-    <form id="ytup-form" class="p-5 space-y-4">
-      <div>
-        <label class="block text-xs font-medium text-slate-400 mb-1.5 req">Channel tujuan</label>
-        <select id="ytup-acct" class="input">${accts.map((a) => `<option value="${a.id}">${escapeHtml(a.channel_title || 'Channel ' + a.id)}</option>`).join('')}</select>
-        <p id="ytup-quota" class="text-[11px] text-slate-500 mt-1.5"></p>
-      </div>
-      <div>
-        <label class="block text-xs font-medium text-slate-400 mb-1.5 req">Judul</label>
-        <input id="ytup-title" class="input" maxlength="100" required value="${escapeHtml(title)}" />
-      </div>
-      <div>
-        <label class="block text-xs font-medium text-slate-400 mb-1.5">Deskripsi</label>
-        <textarea id="ytup-desc" class="input" rows="3" maxlength="5000" placeholder="Opsional"></textarea>
-      </div>
-      <div class="grid grid-cols-2 gap-4">
-        <div>
-          <label class="block text-xs font-medium text-slate-400 mb-1.5">Privasi</label>
-          <select id="ytup-privacy" class="input">
-            <option value="unlisted">Unlisted</option>
-            <option value="public">Public</option>
-            <option value="private">Private</option>
-          </select>
-        </div>
-        <div>
-          <label class="block text-xs font-medium text-slate-400 mb-1.5">Tags <span class="text-slate-600 font-normal">(pisah koma)</span></label>
-          <input id="ytup-tags" class="input" placeholder="musik, santai" maxlength="500" />
-        </div>
-      </div>
-      <div class="text-[11px] text-slate-400 bg-white/5 rounded-lg p-2.5 flex gap-2">
-        <i data-lucide="info" class="w-4 h-4 shrink-0 mt-0.5"></i>
-        <span>Biaya <b>1.600 unit kuota</b> project akun tsb per video. File besar diupload bertahap — terputus akan dilanjutkan otomatis.</span>
-      </div>
-      <div class="flex justify-end gap-2">
-        <button type="button" class="btn-ghost" data-close="1">Batal</button>
-        <button type="submit" class="btn-primary"><i data-lucide="youtube" class="w-4 h-4"></i> Upload</button>
-      </div>
-    </form>`, { size: 'max-w-md' });
-  const updQuota = () => {
-    const sel = $('#ytup-acct');
-    const q = (state.ytUploadQuota || {})[sel.value];
-    $('#ytup-quota').textContent = q
-      ? `Kuota project ${q.client_tail} hari ini: ${q.used.toLocaleString('id-ID')} / ${(q.limit || 0).toLocaleString('id-ID')} unit${q.blocked ? ' — HABIS, reset 00:00 Pacific' : ''}`
-      : '';
-  };
-  $('#ytup-acct').addEventListener('change', updQuota);
-  updQuota();
-  $('#ytup-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const body = {
-      video_id: v.id,
-      account_id: parseInt($('#ytup-acct').value, 10),
-      title: $('#ytup-title').value.trim(),
-      description: $('#ytup-desc').value.trim(),
-      privacy: $('#ytup-privacy').value,
-      tags: $('#ytup-tags').value.trim(),
-    };
-    try {
-      await api('/youtube/uploads', { method: 'POST', body });
-      toast('Upload dimulai — pantau di bagian Upload ke YouTube.', 'success');
-      closeModal();
-      refreshData();
-    } catch (err) {
-      toast(err.message, 'error');
-    }
-  });
-}
-
 async function doRender() {
   const video_id = parseInt(($('#render-video') || {}).value || '0', 10);
   const audio_id = parseInt(($('#render-audio') || {}).value || '0', 10);
@@ -1202,7 +1091,7 @@ function openYtUploadModal(v) {
         <div>
           <label class="block text-xs font-medium text-slate-400 mb-1.5">Privasi</label>
           <select id="ytu-privacy" class="input">
-            <option value="unlisted" selected>Unlisted</option>
+            <option value="unlisted">Unlisted</option>
             <option value="public">Public</option>
             <option value="private">Private</option>
           </select>
@@ -1248,6 +1137,12 @@ function openYtUploadModal(v) {
           tags: $('#ytu-tags').value.trim(),
         },
       });
+      localStorage.setItem('streambos_ytu_defaults', JSON.stringify({
+        account_id: $('#ytu-account').value,
+        description: $('#ytu-desc').value.trim(),
+        tags: $('#ytu-tags').value.trim(),
+        privacy: $('#ytu-privacy').value,
+      }));
       toast('Upload dimulai — pantau progresnya di tab Render.', 'success');
       closeModal();
       switchTab('render');
