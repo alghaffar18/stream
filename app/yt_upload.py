@@ -9,6 +9,11 @@ Biaya kuota: videos.insert = 1.600 unit SEKALI per sesi upload (dihitung saat
 sesi dibuat — sesuai penghitungan Google untuk call insert). Kuota dicatat
 per-client_id sehingga upload lewat project OAuth kedua tidak mengotori
 penghitung project streaming.
+
+Laju dibatasi adaptif (_Pacer): saat ada stream live, uplink dijatai
+config.YT_UPLOAD_LIVE_MBPS agar push RTMP tidak terganggu; saat idle memakai
+config.YT_UPLOAD_MBPS (default 0 = tanpa batas). Dievaluasi ulang tiap
+potongan sehingga upload ikut melambat/mengencang mengikuti siaran.
 """
 import os
 import threading
@@ -31,8 +36,46 @@ from .youtube_api import (
 UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos"
 CHUNK = 8 * 1024 * 1024          # 8MB — wajib kelipatan 256KB (aturan YouTube)
 MAX_CHUNK_RETRIES = 6
+_PACE_SLICE = 256 * 1024         # irisan kirim — burst kecil = laju rata
 
 _cancel: set[int] = set()
+
+
+class _Pacer:
+    """Pembatas laju upload (token-bucket sederhana). Laju target (Mbps)
+    bisa diubah saat berjalan — saat stream live dimulai/berhenti, baseline
+    di-reset agar burst sebelumnya tidak "dihutangkan"."""
+
+    def __init__(self) -> None:
+        self.mbps = 0.0          # 0 = tanpa batas
+        self._t0 = time.monotonic()
+        self._counted = 0
+
+    def set_mbps(self, mbps: float) -> None:
+        mbps = max(0.0, mbps)
+        if mbps == self.mbps:
+            return
+        self.mbps = mbps
+        self._t0 = time.monotonic()
+        self._counted = 0
+
+    def throttle(self, nbytes: int) -> None:
+        if self.mbps <= 0:
+            return
+        self._counted += nbytes
+        expect = self._counted / (self.mbps * 1_000_000 / 8)
+        delay = self._t0 + expect - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
+
+
+def _paced_body(chunk: bytes, pacer: _Pacer):
+    """Generator body: mengirim chunk per irisan 256KB dengan jeda pacing
+    sehingga laju terlihat rata (bukan burst penuh lalu diam)."""
+    for i in range(0, len(chunk), _PACE_SLICE):
+        piece = chunk[i:i + _PACE_SLICE]
+        pacer.throttle(len(piece))
+        yield piece
 
 
 def start(upload_id: int) -> None:
@@ -104,18 +147,19 @@ def _query_position(resume_uri: str, total: int, token: str) -> int | None:
 
 
 def _send_chunk(resume_uri: str, chunk: bytes, start: int, end: int,
-                total: int, token: str) -> tuple[str, dict]:
+                total: int, token: str, pacer: _Pacer) -> tuple[str, dict]:
     """PUT satu potongan. Return (status, json):
     'done' (upload selesai), 'more' (308 lanjutkan), 'quota', 'unauthorized',
     'error'."""
     try:
         r = requests.put(
             resume_uri,
-            data=chunk,
+            data=_paced_body(chunk, pacer),
             headers={
                 "Authorization": f"Bearer {token}",
                 "Content-Type": "video/mp4",
                 "Content-Range": f"bytes {start}-{end}/{total}",
+                "Content-Length": str(len(chunk)),
             },
             timeout=300,
         )
@@ -227,6 +271,7 @@ def _worker(upload_id: int) -> None:
 
         # ---------------- loop potongan ----------------
         retries = 0
+        pacer = _Pacer()
         with open(path, "rb") as fh:
             fh.seek(sent)
             while sent < total:
@@ -234,11 +279,17 @@ def _worker(upload_id: int) -> None:
                     _cancel.discard(upload_id)
                     _set(row, db, status="cancelled")
                     return
+                # Adaptif: pelankan saat ada stream live, lepas saat idle.
+                live = db.query(models.Stream.id).filter(
+                    models.Stream.status == "running").count()
+                pacer.set_mbps(
+                    config.YT_UPLOAD_LIVE_MBPS if live else config.YT_UPLOAD_MBPS)
                 chunk = fh.read(CHUNK)
                 if not chunk:
                     break
                 end = sent + len(chunk) - 1
-                kind, js = _send_chunk(row.resume_uri, chunk, sent, end, total, token)
+                kind, js = _send_chunk(
+                    row.resume_uri, chunk, sent, end, total, token, pacer)
 
                 if kind == "unauthorized":
                     acct.token_expiry = None
@@ -246,7 +297,7 @@ def _worker(upload_id: int) -> None:
                     token = ensure_access_token(db, acct)
                     if token:
                         kind, js = _send_chunk(
-                            row.resume_uri, chunk, sent, end, total, token)
+                            row.resume_uri, chunk, sent, end, total, token, pacer)
 
                 if kind == "quota":
                     _mark_quota_blocked(client)

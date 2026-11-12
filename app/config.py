@@ -134,6 +134,13 @@ YT_AUTOSTOP_GUARD = os.getenv("YT_AUTOSTOP_GUARD", "1") not in ("0", "false", "n
 YT_AUTOSTOP_OFF_SECONDS = int(os.getenv("YT_AUTOSTOP_OFF_SECONDS", "30"))
 YT_AUTOSTOP_ON_STABLE_SECONDS = int(os.getenv("YT_AUTOSTOP_ON_STABLE_SECONDS", "120"))
 
+# Pembatas laju upload video (Mbps) agar tidak merebut uplink push RTMP.
+# Saat ADA stream live -> YT_UPLOAD_LIVE_MBPS (default 30); saat tidak ada
+# yang live -> YT_UPLOAD_MBPS (default 0 = tanpa batas). Nilai dievaluasi
+# ulang per potongan data, jadi upload beradaptasi saat stream mulai/berhenti.
+YT_UPLOAD_LIVE_MBPS = float(os.getenv("YT_UPLOAD_LIVE_MBPS", "30"))
+YT_UPLOAD_MBPS = float(os.getenv("YT_UPLOAD_MBPS", "0"))
+
 # --- Identitas publik & halaman legal ----------------------------------------
 # Domain/base URL publik tempat aplikasi diakses (mis. https://stream.contoh.com).
 # Dipakai sebagai fallback untuk menurunkan Redirect URI OAuth & URL halaman
