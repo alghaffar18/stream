@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from .. import config, gdrive, models, schemas, security
 from ..database import SessionLocal, get_db
 from ..ffmpeg_utils import make_thumbnail, probe_video
-from ..utils import iso_z, slugify
+from ..utils import iso_z
 
 router = APIRouter(prefix="/api/videos", tags=["videos"])
 
@@ -219,7 +219,7 @@ def _gdrive_worker(video_id: int, url: str):
         ext = (os.path.splitext(out)[1] or ".mp4").lower()
         if ext not in config.ALLOWED_EXT:
             raise RuntimeError(f"Tipe file {ext} tidak didukung.")
-        stored = f"{video.file_uid}__{slugify(os.path.splitext(orig)[0])}{ext}"
+        stored = f"{video.file_uid}{ext}"
         dest = os.path.join(str(config.VIDEO_DIR), stored)
         shutil.move(out, dest)
 
@@ -308,8 +308,9 @@ async def upload_video(
         )
 
     file_uid = uuid4().hex[:12]
-    base = slugify(os.path.splitext(orig_name)[0])
-    stored = f"{file_uid}__{base}{ext}"
+    # Nama file di disk = uid saja (stabil selamanya): rename hanya mengubah
+    # display_name sehingga path tak pernah basi untuk ffmpeg/concat list.
+    stored = f"{file_uid}{ext}"
     dest = os.path.join(str(config.VIDEO_DIR), stored)
 
     # Tanpa batas ukuran upload (streaming langsung ke disk per 1MB).
@@ -423,7 +424,6 @@ def rename_video(
         raise HTTPException(400, "Media belum siap. Tunggu proses selesai sebelum ganti nama.")
 
     raw = payload.display_name.strip()
-    base = slugify(os.path.splitext(raw)[0])
     display = raw if raw.lower().endswith(video.ext) else raw + video.ext
 
     # Cegah nama duplikat: video/musik tidak boleh punya nama sama (case-insensitive).
@@ -437,16 +437,9 @@ def rename_video(
         kind = "musik" if (dup.media_type or "video") == "audio" else "video"
         raise HTTPException(409, f"Nama \"{display}\" sudah dipakai {kind} lain. Gunakan nama yang berbeda.")
 
-    new_stored = f"{video.file_uid}__{base}{video.ext}"
-    old_path = os.path.join(str(config.VIDEO_DIR), video.filename)
-    new_path = os.path.join(str(config.VIDEO_DIR), new_stored)
-    if video.filename and os.path.exists(old_path) and new_stored != video.filename:
-        try:
-            os.rename(old_path, new_path)
-            video.filename = new_stored
-        except OSError:
-            pass
-
+    # Rename murni label tampilan — file di disk TIDAK dipindah (path stabil
+    # {file_uid}{ext}), jadi stream yang sedang membaca file tak pernah
+    # kehilangan path-nya.
     video.display_name = display
     video.renamed = True
     db.commit()
