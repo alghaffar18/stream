@@ -88,7 +88,7 @@ def _write_ecosystem(name: str, domain: str, port: int,
     if inst is None:
         inst = db.find_instance(name=name) or {}
     yt_on = (inst.get("instance_type") or "biasa") == "yt"
-    host = "127.0.0.1" if domain else "0.0.0.0"
+    host = "0.0.0.0"
     eco = _ecosystem_file(name)
     eco.write_text(f"""// Auto-generated oleh Streambos Panel — jangan edit manual.
 module.exports = {{
