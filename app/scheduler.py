@@ -507,21 +507,6 @@ def _refresh_viewers():
             # dan keputusan auto-extend membaca nilai SEGAR sendiri saat deadline
             # lewat _job_stop -> _live_viewers.
 
-            # Pulih dari gangguan feed: stream hidup stabil >=
-            # YT_AUTOSTOP_ON_STABLE_SECONDS -> nyalakan lagi autoStop broadcast
-            # yang sempat dimatikan penjaga (kembali ke safety-net YouTube).
-            for s in ss:
-                if not (s.yt_broadcast_id and s.yt_broadcast_id in _autostop_off):
-                    continue
-                rt = manager.runtime_info(s.id)
-                if rt.get("live") and rt.get("uptime", 0) >= \
-                        config.YT_AUTOSTOP_ON_STABLE_SECONDS:
-                    try:
-                        if youtube_api.set_autostop(
-                                db, acct, s.yt_broadcast_id, True):
-                            _autostop_off.discard(s.yt_broadcast_id)
-                    except Exception:
-                        pass
 
         # Pass 2: stream manual TANPA akun eksplisit yang key-nya tak ketemu di
         # akun default — coba channel lain; yang cocok dikunci akun-nya.

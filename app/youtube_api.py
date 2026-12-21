@@ -587,7 +587,7 @@ def create_broadcast(db, acct, title: str, privacy: str, start: datetime,
         },
         # Mulai & berhenti otomatis = field top-level contentDetails.
         "enableAutoStart": cd_src.get("enableAutoStart", True),
-        "enableAutoStop": cd_src.get("enableAutoStop", True),
+        "enableAutoStop": False,
         "recordFromStart": cd_src.get("recordFromStart", True),
         "enableDvr": cd_src.get("enableDvr", True),
         "enableEmbed": cd_src.get("enableEmbed", True),
@@ -759,6 +759,10 @@ def _prepare_locked(db, s: models.Stream, start: datetime | None = None) -> None
         if lc in ("created", "ready") and bound == ingest_id:
             s.yt_stream_id = ingest_id
             db.commit()
+            try:
+                set_autostop(db, acct, s.yt_broadcast_id, False)
+            except Exception:
+                pass
             return  # broadcast menunggu jadwal & pakai setelan yg sama — pakai lagi
         if lc in ("testing", "live"):
             transition(db, acct, s.yt_broadcast_id, "complete")
@@ -797,6 +801,10 @@ def _prepare_locked(db, s: models.Stream, start: datetime | None = None) -> None
         s.yt_broadcast_id = tmpl["id"]
         s.yt_video_id = tmpl["id"]
         db.commit()
+        try:
+            set_autostop(db, acct, s.yt_broadcast_id, False)
+        except Exception:
+            pass
         return
 
     # Judul broadcast mengikuti judul siaran 'setelan' (persis perilaku
